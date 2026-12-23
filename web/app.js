@@ -1826,9 +1826,9 @@ function updateHud() {
   setTurnIcon(m?.type);
   if (els.navRemaining) {
     els.navRemaining.textContent =
-      `${st.remainingS != null ? fmtTime(st.remainingS) + ' · ' : ''}${fmtDistKm(st.remainingM / 1000)} left`;
+      `${st.remainingS != null ? fmtTime(st.remainingS) + ' · ' : ''}${fmtDistKm(st.remainingM / 1000)}`;
   }
-  if (els.navEta) els.navEta.textContent = st.etaDate ? `${fmtClockTime(st.etaDate)} arrival` : '';
+  if (els.navEta) els.navEta.textContent = st.etaDate ? `${fmtClockTime(st.etaDate)} ETA` : '';
 }
 function updateSpeedChip(speedMs) {
   const kmh = typeof speedMs === 'number' && isFinite(speedMs) && speedMs >= 0 ? speedMs * 3.6 : null;

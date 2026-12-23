@@ -17,6 +17,12 @@ extract, bbox and services are easy to retarget.
 | <img src="docs/screenshots/mobile-search-light.png" width="240" alt="Mobile search results"> | <img src="docs/screenshots/mobile-route-dark.png" width="240" alt="Mobile route overview"> |
 | <img src="docs/screenshots/mobile-place-light.png" width="240" alt="Mobile place card with lookup resources"> | <img src="docs/screenshots/mobile-home-light.png" width="240" alt="Mobile map home"> |
 
+### Navigation mode
+
+| Mobile | Desktop |
+| --- | --- |
+| <img src="docs/screenshots/mobile-navigation-dark.png" width="240" alt="Mobile navigation mode: turn card, live traffic and voice buttons, speedometer, ETA and Stop button"> | <img src="docs/screenshots/desktop-navigation-dark.png" width="640" alt="Desktop navigation mode with turn-by-turn HUD and live traffic"> |
+
 ## Features
 
 - Search-first mobile planner with favourites and recent searches

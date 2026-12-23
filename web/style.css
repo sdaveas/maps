@@ -406,14 +406,14 @@ body.place-open .maplibregl-ctrl-bottom-right {
    the top-right row holds the traffic + audio buttons. */
 .nav-speed {
   flex: none;
-  display: flex; align-items: baseline; justify-content: center; gap: 4px;
-  min-width: 72px; height: 48px; padding: 0 8px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  min-width: 52px; height: 48px; padding: 0 6px;
   background: var(--hud-bg); color: var(--hud-ink); border: 1px solid var(--hud-border);
   border-radius: 14px; box-shadow: var(--shadow);
 }
 .nav-speed[hidden] { display: none; }
-.nav-speed-val { display: block; font-size: 17px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
-.nav-speed-unit { display: block; font-size: 10px; font-weight: 600; color: var(--hud-muted); }
+.nav-speed-val { display: block; font-size: 18px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.nav-speed-unit { display: block; font-size: 9.5px; font-weight: 600; line-height: 1; color: var(--hud-muted); }
 .nav-action-row { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; }
 .nav-hud .traffic-toggle {
   flex: none; width: 52px; height: 52px; min-width: 52px; min-height: 52px; border-radius: 14px;
@@ -451,13 +451,13 @@ body.place-open .maplibregl-ctrl-bottom-right {
   position: absolute; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
   left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
 }
-.nav-eta-card { flex: 0 1 auto; padding: 10px 12px; min-width: 0; max-width: min(260px, calc(100vw - 184px)); }
+.nav-eta-card { flex: 0 1 auto; padding: 10px 10px; min-width: 0; max-width: min(260px, calc(100vw - 184px)); }
 .nav-eta { display: block; font-size: 19px; font-weight: 800; line-height: 1.2; color: var(--nav-eta-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-eta:empty { display: none; }
-.nav-remaining { display: block; margin-top: 2px; font-size: 13.5px; font-weight: 600; color: var(--hud-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-remaining { display: block; margin-top: 2px; font-size: 13px; font-weight: 600; color: var(--hud-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-hud #stop-nav-btn {
   flex: none; min-height: 48px; min-width: 48px; width: auto;
-  padding: 10px 14px; border-radius: 999px; font-size: 15px;
+  padding: 10px 12px; border-radius: 999px; font-size: 15px;
 }
 body.arrived #nav-side { display: flex; }
 body.arrived #nav-side > :not(.nav-action-row) { display: none; }
