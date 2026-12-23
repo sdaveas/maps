@@ -447,6 +447,16 @@ body.place-open .maplibregl-ctrl-bottom-right {
 .nav-recenter-btn:hover { background: color-mix(in srgb, var(--hud-ink) 12%, var(--hud-bg)); }
 .nav-recenter-btn[hidden] { display: none; }
 .nav-recenter-btn svg { flex: none; }
+.nav-walk-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 48px; min-width: 48px; padding: 0 12px; border-radius: 14px; cursor: pointer;
+  background: var(--hud-bg); color: var(--hud-ink); border: 1px solid var(--hud-border);
+  box-shadow: var(--shadow); font-size: 13px; font-weight: 700; line-height: 1;
+}
+.nav-walk-btn:hover { background: color-mix(in srgb, var(--hud-ink) 12%, var(--hud-bg)); }
+.nav-walk-btn[hidden] { display: none; }
+.nav-walk-btn:disabled { opacity: .55; cursor: not-allowed; }
+.nav-walk-btn svg { flex: none; }
 .nav-bottom-row {
   position: absolute; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
   left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);

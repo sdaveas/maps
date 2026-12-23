@@ -863,6 +863,34 @@ function updateStartNavBtn() {
   els.startNavBtn.disabled = !route || nav.active;
   els.startNavBtn.hidden = nav.active;
   els.stopNavBtn.hidden = !nav.active;
+  syncWalkButton();
+}
+function syncWalkButton() {
+  const btn = els.navWalkBtn;
+  if (!btn) return;
+  const driving = nav.active && mode === 'auto' && !document.body.classList.contains('arrived');
+  btn.hidden = !driving;
+  const fix = nav.lastFix;
+  btn.disabled = !(driving && fix && inCoverage(fix.lat, fix.lon));
+}
+function applyModeButtons() {
+  document.querySelectorAll('.mode-btn').forEach((b) => {
+    b.setAttribute('aria-checked', String(b.dataset.mode === mode));
+  });
+}
+async function startWalking() {
+  if (!nav.active || mode !== 'auto' || document.body.classList.contains('arrived')) return;
+  const fix = nav.lastFix;
+  if (!fix || !inCoverage(fix.lat, fix.lon)) return;
+  const from = { lat: fix.lat, lon: fix.lon, label: 'My location' };
+  stopNavigation();
+  mode = 'pedestrian';
+  applyModeButtons();
+  searchTarget = 'dest';
+  updateSearchModeUi();
+  setStart(from);
+  clearRouteDisplay();
+  await requestRoute({ autoStartWalking: true });
 }
 
 // ---------- routing ----------
@@ -992,7 +1020,7 @@ function validateTrip(data) {
   if (!trip.legs.some((l) => l.shape)) throw new Error('No route found between these points. Try different start or destination.');
   return trip;
 }
-async function requestRoute() {
+async function requestRoute({ autoStartWalking = false } = {}) {
   if (!start || !dest) { clearRouteDisplay(); return; }
   if (!inCoverage(start.lat, start.lon) || !inCoverage(dest.lat, dest.lon)) {
     showError('Start or destination is outside Greece coverage (19.0–30.0°E, 34.5–42.0°N).');
@@ -1015,6 +1043,7 @@ async function requestRoute() {
     els.routeLoading.textContent = '';
     if (!nav.active) { setSheetOpen(false); fitRoute(); } // never expand the sheet over a fresh route
     updateStartNavBtn();
+    if (autoStartWalking && !nav.active && mode === 'pedestrian' && dest) startNavigation();
   } catch (e) {
     if (mySeq !== routeSeq || e?.name === 'AbortError' && !e.timedOut) return;
     els.routeLoading.textContent = '';
@@ -1925,6 +1954,7 @@ function resetCameraNorthUp(center = null) {
 function onNavPosition(pos) {
   const { latitude: lat, longitude: lon, accuracy } = pos.coords;
   nav.lastFix = { lat, lon, accuracy, heading: pos.coords.heading ?? null, speed: pos.coords.speed ?? null };
+  syncWalkButton();
   if (nav.gpsError) { nav.gpsError = false; if (!nav.rerouting) els.navStatus.textContent = ''; }
   updateSpeedChip(pos.coords.speed);
   if (!gpsMarker) gpsMarker = makeMarker('gps', { lat, lon }).addTo(map);
@@ -2085,7 +2115,7 @@ async function init() {
     'offline-banner','tile-banner','tile-reload-btn','boot-error','boot-error-text','boot-retry','theme-toggle',
     'panel','topbar','sheet-toggle','sheet-body','sheet-handle-text','map-hint',
     'nav-turn-card','nav-turn-icon','nav-turn-dist','nav-eta','nav-speed','nav-speed-val','nav-bottom-row',
-    'nav-side','nav-action-row','nav-audio-btn','nav-audio-label','nav-recenter-btn','traffic-toggle','attrib-dialog',
+    'nav-side','nav-action-row','nav-audio-btn','nav-audio-label','nav-walk-btn','nav-recenter-btn','traffic-toggle','attrib-dialog',
     'attrib-close','tomtom-year']) {
     els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = $(id);
   }
@@ -2148,13 +2178,14 @@ async function init() {
   els.startNavBtn.addEventListener('click', startNavigation);
   els.stopNavBtn.addEventListener('click', () => stopNavigation());
   els.navAudioBtn?.addEventListener('click', cycleAudio);
+  els.navWalkBtn?.addEventListener('click', startWalking);
   els.navRecenterBtn?.addEventListener('click', recenterNavigation);
   document.querySelectorAll('.mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.mode-btn').forEach((b) => b.setAttribute('aria-checked', String(b === btn)));
       const newMode = btn.dataset.mode;
       if (newMode === mode) return;
       mode = newMode;
+      applyModeButtons();
       if (nav.active) stopNavigation();
       rerouteCtrl?.abort(); rerouteSeq++;
       if (start && dest) { clearRouteDisplay(); requestRoute(); } // no stale geometry in new mode

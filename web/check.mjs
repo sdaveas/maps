@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v40-'), 'sw.js: cache version bumped to v40');
+assert.ok(sw.includes('maps-shell-v41-'), 'sw.js: cache version bumped to v41');
 console.log('check.mjs dark-mode OK');
 
 // ---------- opt-in traffic overlay ----------
@@ -125,7 +125,7 @@ assert.ok(app.includes('els.turns.open = true'), 'app.js: turn-by-turn list open
 console.log('check.mjs mobile-sheet OK');
 
 // ---------- Waze-style navigation ----------
-for (const id of ['nav-turn-icon', 'nav-turn-dist', 'nav-eta', 'nav-speed', 'nav-turn-card', 'nav-bottom-row', 'nav-audio-btn', 'nav-audio-label', 'nav-recenter-btn']) {
+for (const id of ['nav-turn-icon', 'nav-turn-dist', 'nav-eta', 'nav-speed', 'nav-turn-card', 'nav-bottom-row', 'nav-audio-btn', 'nav-audio-label', 'nav-walk-btn', 'nav-recenter-btn']) {
   assert.ok(html.includes(`id="${id}"`), `index.html: nav card #${id}`);
 }
 assert.ok(html.includes('id="nav-recenter-btn"') && html.includes('aria-label="Reset map to current location"')
@@ -141,6 +141,20 @@ assert.ok(app.includes("if (nav.active || document.body.classList.contains('arri
 assert.ok(app.includes('detached: nav.detached') && app.includes('recenterVisible:'), 'app.js: __maps nav debug exposes detach/recenter state');
 assert.ok(css.includes('.nav-recenter-btn') && css.includes('.nav-recenter-btn[hidden] { display: none; }')
   && css.includes('.nav-recenter-btn') && /\.nav-recenter-btn \{[^}]*min-height: 48px/s.test(css), 'style.css: 48px recenter button + hidden state');
+assert.ok(html.includes('id="nav-walk-btn"') && /id="nav-walk-btn"[^>]*hidden[^>]*disabled/.test(html)
+  && html.includes('aria-label="Start walking from your current location"')
+  && html.indexOf('id="nav-side"') < html.indexOf('id="nav-walk-btn"')
+  && html.indexOf('id="nav-walk-btn"') < html.indexOf('id="nav-recenter-btn"'),
+  'index.html: hidden Start walking button in nav side stack');
+assert.ok(css.includes('.nav-walk-btn') && css.includes('.nav-walk-btn[hidden] { display: none; }')
+  && /\.nav-walk-btn \{[^}]*min-height: 48px/s.test(css), 'style.css: 48px Start walking button + hidden state');
+assert.ok(app.includes('function syncWalkButton') && app.includes("nav.active && mode === 'auto'")
+  && app.includes("!document.body.classList.contains('arrived')")
+  && app.includes('function startWalking') && app.includes("mode = 'pedestrian'")
+  && app.includes('applyModeButtons') && app.includes("label: 'My location'")
+  && app.includes('clearRouteDisplay();') && app.includes('requestRoute({ autoStartWalking: true })')
+  && app.includes("els.navWalkBtn?.addEventListener('click', startWalking)"),
+  'app.js: Start walking switches driving nav to a pedestrian route from current location');
 assert.ok(app.includes('AUDIO_PREFS_KEY') && app.includes("maps-nav-audio"), 'app.js: nav audio preferences persisted');
 assert.ok(app.includes('function playPing') && app.includes('function cycleAudio') && app.includes('AUDIO_STATES'), 'app.js: ping sound + single rotating audio button');
 assert.ok(app.includes("mode: 'talk'") && app.includes("mode: 'mute'") && app.includes("mode: 'ping'"), 'app.js: audio modes are Voice / Muted / Ping only');

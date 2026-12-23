@@ -28,6 +28,8 @@ extract, bbox and services are easy to retarget.
 - Search-first mobile planner with favourites and recent searches
 - Driving, bicycle and pedestrian routing via Valhalla
 - Turn-by-turn navigation HUD, audio cues, rerouting and arrival state
+- Start walking navigation from your current location while driving (parks
+  the car, replans the rest of the trip on foot)
 - Place cards with tap-to-navigate, Call/Website, and opt-in Look up details
   (phone, website, reviews, Google search, Wikipedia)
 - Map tap selects a rendered POI label/icon with a generous hit area at any
