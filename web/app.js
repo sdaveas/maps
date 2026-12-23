@@ -878,6 +878,13 @@ function applyModeButtons() {
     b.setAttribute('aria-checked', String(b.dataset.mode === mode));
   });
 }
+function askStartWalking() {
+  if (!nav.active || mode !== 'auto' || document.body.classList.contains('arrived')) return;
+  const fix = nav.lastFix;
+  if (!fix || !inCoverage(fix.lat, fix.lon)) return;
+  if (!els.walkConfirmDialog || typeof els.walkConfirmDialog.showModal !== 'function') { startWalking(); return; }
+  if (!els.walkConfirmDialog.open) els.walkConfirmDialog.showModal();
+}
 async function startWalking() {
   if (!nav.active || mode !== 'auto' || document.body.classList.contains('arrived')) return;
   const fix = nav.lastFix;
@@ -2116,7 +2123,7 @@ async function init() {
     'panel','topbar','sheet-toggle','sheet-body','sheet-handle-text','map-hint',
     'nav-turn-card','nav-turn-icon','nav-turn-dist','nav-eta','nav-speed','nav-speed-val','nav-bottom-row',
     'nav-side','nav-action-row','nav-audio-btn','nav-audio-label','nav-walk-btn','nav-recenter-btn','traffic-toggle','attrib-dialog',
-    'attrib-close','tomtom-year']) {
+    'attrib-close','tomtom-year','walk-confirm-dialog','walk-confirm-yes','walk-confirm-no']) {
     els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = $(id);
   }
   els.searchInput = $('search-input');
@@ -2178,8 +2185,16 @@ async function init() {
   els.startNavBtn.addEventListener('click', startNavigation);
   els.stopNavBtn.addEventListener('click', () => stopNavigation());
   els.navAudioBtn?.addEventListener('click', cycleAudio);
-  els.navWalkBtn?.addEventListener('click', startWalking);
+  els.navWalkBtn?.addEventListener('click', askStartWalking);
   els.navRecenterBtn?.addEventListener('click', recenterNavigation);
+  els.walkConfirmDialog?.addEventListener('click', (e) => {
+    if (e.target === els.walkConfirmDialog) els.walkConfirmDialog.close();
+  });
+  els.walkConfirmYes?.addEventListener('click', () => {
+    els.walkConfirmDialog?.close();
+    startWalking();
+  });
+  els.walkConfirmNo?.addEventListener('click', () => els.walkConfirmDialog?.close());
   document.querySelectorAll('.mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const newMode = btn.dataset.mode;

@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v41-'), 'sw.js: cache version bumped to v41');
+assert.ok(sw.includes('maps-shell-v42-'), 'sw.js: cache version bumped to v42');
 console.log('check.mjs dark-mode OK');
 
 // ---------- opt-in traffic overlay ----------
@@ -84,10 +84,10 @@ assert.ok(!app.includes('trafficSuspended') && !app.includes('trafficHold') && !
 assert.ok(app.includes('placeTrafficToggle') && app.includes("classList.add('navigating')")
   && app.includes("classList.add('arrived')") && app.includes("classList.remove('navigating', 'arrived')"),
   'app.js: traffic toggle moves into HUD during navigation/arrival and returns to topbar');
-assert.ok(css.includes('body.arrived #nav-side { display: flex; }')
+assert.ok(css.includes('body.arrived #nav-side { display: grid; }')
   && css.includes('body.arrived #nav-side > :not(.nav-action-row) { display: none; }')
   && css.includes('body.arrived #nav-action-row > :not(.traffic-toggle) { display: none; }'),
-  'style.css: traffic toggle stays visible on arrival while audio/recenter hide');
+  'style.css: traffic toggle stays visible on arrival while audio/walk/recenter hide');
 assert.ok(app.includes('attributionControl: { compact: false }') && app.includes('wireAttributionDialog')
   && app.includes(".querySelector('.maplibregl-ctrl-attrib')") && app.includes('openAttribDialog()'),
   'app.js: always-visible MapLibre attribution opens the copyright dialog');
@@ -139,22 +139,35 @@ assert.ok(app.includes("for (const ev of ['dragstart', 'zoomstart', 'rotatestart
   'app.js: user pan/zoom/wheel/pinch detaches follow without programmatic false positives');
 assert.ok(app.includes("if (nav.active || document.body.classList.contains('arrived')) return;"), 'app.js: map tap locked during navigation/arrival');
 assert.ok(app.includes('detached: nav.detached') && app.includes('recenterVisible:'), 'app.js: __maps nav debug exposes detach/recenter state');
-assert.ok(css.includes('.nav-recenter-btn') && css.includes('.nav-recenter-btn[hidden] { display: none; }')
-  && css.includes('.nav-recenter-btn') && /\.nav-recenter-btn \{[^}]*min-height: 48px/s.test(css), 'style.css: 48px recenter button + hidden state');
+assert.ok(css.includes('.nav-recenter-btn') && css.includes('.nav-walk-btn[hidden] { display: none; }')
+  && css.includes('.nav-recenter-btn[hidden],')
+  && /\.nav-recenter-btn,\s*\.nav-walk-btn \{[^}]*width: 52px; height: 52px/s.test(css)
+  && css.includes('.nav-recenter-btn { grid-column: 2; }'),
+  'style.css: icon-only 52px recenter button aligned in nav-side grid');
 assert.ok(html.includes('id="nav-walk-btn"') && /id="nav-walk-btn"[^>]*hidden[^>]*disabled/.test(html)
   && html.includes('aria-label="Start walking from your current location"')
   && html.indexOf('id="nav-side"') < html.indexOf('id="nav-walk-btn"')
-  && html.indexOf('id="nav-walk-btn"') < html.indexOf('id="nav-recenter-btn"'),
-  'index.html: hidden Start walking button in nav side stack');
-assert.ok(css.includes('.nav-walk-btn') && css.includes('.nav-walk-btn[hidden] { display: none; }')
-  && /\.nav-walk-btn \{[^}]*min-height: 48px/s.test(css), 'style.css: 48px Start walking button + hidden state');
+  && html.indexOf('id="nav-walk-btn"') < html.indexOf('id="nav-recenter-btn"')
+  && !/<span>(Walk|Reset)<\/span>/.test(html),
+  'index.html: hidden icon-only Start walking button in nav side stack');
+assert.ok(css.includes('.nav-side') && css.includes('grid-template-columns: 52px 52px')
+  && css.includes('.nav-walk-btn { grid-column: 1; }')
+  && css.includes('.nav-action-row { grid-column: 1 / -1;')
+  && css.includes('.nav-walk-btn[hidden] { display: none; }'),
+  'style.css: icon-only walk/recenter buttons align to the two-button HUD grid');
+assert.ok(html.includes('id="walk-confirm-dialog"') && html.includes('Wanna continue the ride on foot?')
+  && html.includes('id="walk-confirm-yes"') && html.includes('id="walk-confirm-no"'),
+  'index.html: Start walking asks Yes/No confirmation');
 assert.ok(app.includes('function syncWalkButton') && app.includes("nav.active && mode === 'auto'")
   && app.includes("!document.body.classList.contains('arrived')")
+  && app.includes('function askStartWalking') && app.includes('walkConfirmDialog.open')
   && app.includes('function startWalking') && app.includes("mode = 'pedestrian'")
   && app.includes('applyModeButtons') && app.includes("label: 'My location'")
   && app.includes('clearRouteDisplay();') && app.includes('requestRoute({ autoStartWalking: true })')
-  && app.includes("els.navWalkBtn?.addEventListener('click', startWalking)"),
-  'app.js: Start walking switches driving nav to a pedestrian route from current location');
+  && app.includes("els.navWalkBtn?.addEventListener('click', askStartWalking)")
+  && app.includes("els.walkConfirmYes?.addEventListener('click'")
+  && app.includes("els.walkConfirmNo?.addEventListener('click'"),
+  'app.js: Start walking confirmation switches driving nav to a pedestrian route from current location');
 assert.ok(app.includes('AUDIO_PREFS_KEY') && app.includes("maps-nav-audio"), 'app.js: nav audio preferences persisted');
 assert.ok(app.includes('function playPing') && app.includes('function cycleAudio') && app.includes('AUDIO_STATES'), 'app.js: ping sound + single rotating audio button');
 assert.ok(app.includes("mode: 'talk'") && app.includes("mode: 'mute'") && app.includes("mode: 'ping'"), 'app.js: audio modes are Voice / Muted / Ping only');

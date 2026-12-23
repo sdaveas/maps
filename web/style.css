@@ -400,7 +400,8 @@ body.place-open .maplibregl-ctrl-bottom-right {
 .nav-note:empty { display: none; }
 .nav-side {
   position: absolute; top: calc(env(safe-area-inset-top, 0px) + 12px); right: 12px;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  display: grid; grid-template-columns: 52px 52px; gap: 8px;
+  align-items: center; justify-items: stretch;
 }
 /* Speed chip sits in the bottom row between ETA and Stop;
    the top-right row holds the traffic + audio buttons. */
@@ -414,7 +415,7 @@ body.place-open .maplibregl-ctrl-bottom-right {
 .nav-speed[hidden] { display: none; }
 .nav-speed-val { display: block; font-size: 18px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
 .nav-speed-unit { display: block; font-size: 9.5px; font-weight: 600; line-height: 1; color: var(--hud-muted); }
-.nav-action-row { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; }
+.nav-action-row { grid-column: 1 / -1; display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; }
 .nav-hud .traffic-toggle {
   flex: none; width: 52px; height: 52px; min-width: 52px; min-height: 52px; border-radius: 14px;
   background: var(--hud-bg); color: var(--hud-ink); border-color: var(--hud-border); box-shadow: var(--shadow);
@@ -438,24 +439,23 @@ body.place-open .maplibregl-ctrl-bottom-right {
 .nav-audio-btn[data-mode="ping"] .ico-ping,
 .nav-audio-btn[data-mode="mute"] .ico-mute { display: block; }
 .nav-audio-btn[data-mode="mute"] { color: var(--hud-muted); }
-.nav-recenter-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 48px; min-width: 48px; padding: 0 12px; border-radius: 14px; cursor: pointer;
-  background: var(--hud-bg); color: var(--hud-ink); border: 1px solid var(--hud-border);
-  box-shadow: var(--shadow); font-size: 13px; font-weight: 700; line-height: 1;
-}
-.nav-recenter-btn:hover { background: color-mix(in srgb, var(--hud-ink) 12%, var(--hud-bg)); }
-.nav-recenter-btn[hidden] { display: none; }
-.nav-recenter-btn svg { flex: none; }
+.nav-recenter-btn,
 .nav-walk-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 48px; min-width: 48px; padding: 0 12px; border-radius: 14px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 52px; height: 52px; min-width: 52px; min-height: 52px; padding: 0;
+  border-radius: 14px; cursor: pointer;
   background: var(--hud-bg); color: var(--hud-ink); border: 1px solid var(--hud-border);
-  box-shadow: var(--shadow); font-size: 13px; font-weight: 700; line-height: 1;
+  box-shadow: var(--shadow);
 }
+.nav-walk-btn { grid-column: 1; }
+.nav-recenter-btn { grid-column: 2; }
+.nav-recenter-btn:hover,
 .nav-walk-btn:hover { background: color-mix(in srgb, var(--hud-ink) 12%, var(--hud-bg)); }
+.nav-recenter-btn[hidden],
 .nav-walk-btn[hidden] { display: none; }
 .nav-walk-btn:disabled { opacity: .55; cursor: not-allowed; }
+.nav-walk-btn:disabled:hover { background: var(--hud-bg); }
+.nav-recenter-btn svg,
 .nav-walk-btn svg { flex: none; }
 .nav-bottom-row {
   position: absolute; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
@@ -469,7 +469,7 @@ body.place-open .maplibregl-ctrl-bottom-right {
   flex: none; min-height: 48px; min-width: 48px; width: auto;
   padding: 10px 12px; border-radius: 999px; font-size: 15px;
 }
-body.arrived #nav-side { display: flex; }
+body.arrived #nav-side { display: grid; }
 body.arrived #nav-side > :not(.nav-action-row) { display: none; }
 body.arrived #nav-action-row > :not(.traffic-toggle) { display: none; }
 
@@ -533,6 +533,10 @@ html[data-theme="dark"] .maplibregl-ctrl-attrib-button { filter: invert(1); }
 .attrib-dialog .place-details-link { color: var(--secondary-ink); text-decoration: none; }
 .attrib-dialog .place-details-link[hidden] { display: none; }
 .place-details-dialog form { margin-top: 8px; }
+.walk-confirm-dialog { width: min(340px, calc(100vw - 32px)); }
+.walk-confirm-dialog h2 { margin-bottom: 16px; }
+.walk-confirm-actions { display: flex; gap: 10px; }
+.walk-confirm-dialog .walk-confirm-actions .btn { flex: 1 1 0; width: auto; margin-top: 0; }
 
 /* Markers */
 .mk { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--marker-border); box-shadow: 0 2px 8px var(--marker-shadow); }
