@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v35-'), 'sw.js: cache version bumped to v35');
+assert.ok(sw.includes('maps-shell-v36-'), 'sw.js: cache version bumped to v36');
 console.log('check.mjs dark-mode OK');
 
 // ---------- opt-in traffic overlay ----------
@@ -208,7 +208,7 @@ assert.ok(app.includes('function makeFavButton') && app.includes('aria-pressed')
 assert.ok(app.includes('onFavToggle') && app.includes('els.favToggle') && app.includes('els.startSearchBtn') && app.includes('els.openPlannerBtn')
   && app.includes('els.plannerClose'), 'app.js: planner controls wired');
 assert.ok(app.includes('els.openPlannerBtn.hidden = !dest || panelOpen || trip'), 'app.js: navigate icon appears after choosing destination and opens sheet');
-assert.ok(app.includes('function focusStartSearch') && app.includes('searchTarget === \'start\'') && app.includes("placeholder = startMode ? 'Search for start…'"),
+assert.ok(app.includes('function focusStartSearch') && app.includes('searchTarget === \'start\'') && app.includes("placeholder = startMode ? 'Search start…'"),
   'app.js: start search targets start field');
 assert.ok(/id="dest-search-btn"[^>]*aria-label="Search for destination"/.test(html),
   'index.html: destination row offers search icon action');
@@ -283,3 +283,12 @@ assert.ok(app.includes('const poi = poiFeatureAtPoint(e.point)') && app.includes
   'app.js: onMapTap selects tile POI before falling back to reverse geocode');
 assert.ok(app.includes('mapInstance: () => map'), 'app.js: __maps exposes mapInstance for E2E hit-testing');
 console.log('check.mjs poi-tap OK');
+
+// ---------- mobile polish: no placeholder clip at 393px, >=48px targets ----------
+assert.ok(html.includes('placeholder="Search…"') && html.includes('aria-label="Search for a place"'),
+  'index.html: short placeholder fits at 393px, full label stays accessible');
+assert.ok(css.includes('.search-results { right: auto; width: calc(100vw - 24px); }'),
+  'style.css: results dropdown spans phone width, not the narrow pill');
+assert.ok(!css.includes('min-height: 44px'), 'style.css: no interactive target below 48px');
+assert.ok(!read('./manifest.webmanifest').includes('"orientation"'), 'manifest: no portrait lock (landscape nav supported)');
+console.log('check.mjs mobile-polish OK');

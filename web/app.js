@@ -1067,7 +1067,7 @@ function closeResults() {
 function updateSearchModeUi() {
   if (!els.searchInput) return;
   const startMode = searchTarget === 'start';
-  els.searchInput.placeholder = startMode ? 'Search for start…' : 'Search a place…';
+  els.searchInput.placeholder = startMode ? 'Search start…' : 'Search…';
   els.searchInput.setAttribute('aria-label', startMode ? 'Search for start' : 'Search a place');
 }
 function makeFavButton(place) {
