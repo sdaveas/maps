@@ -8,6 +8,15 @@ and upstream calls live on the server.
 Built for Greece out of the box (`19.0–30.0°E, 34.5–42.0°N`), but the data
 extract, bbox and services are easy to retarget.
 
+## Screenshots
+
+![Dark route and turn-by-turn directions](docs/screenshots/desktop-route-dark.png)
+
+| Search & place card | Route overview |
+| --- | --- |
+| <img src="docs/screenshots/mobile-search-light.png" width="240" alt="Mobile search results"> | <img src="docs/screenshots/mobile-route-dark.png" width="240" alt="Mobile route overview"> |
+| <img src="docs/screenshots/mobile-place-light.png" width="240" alt="Mobile place card with lookup resources"> | <img src="docs/screenshots/mobile-home-light.png" width="240" alt="Mobile map home"> |
+
 ## Features
 
 - Search-first mobile planner with favourites and recent searches
@@ -109,3 +118,8 @@ lookup proxy and no-external-runtime-URL guarantee.
 - MapLibre GL JS (BSD-3-Clause), pmtiles (BSD-3-Clause), Protomaps basemaps
   (BSD-3-Clause), Noto Sans fonts (OFL) — license texts in `web/vendor/`
 - Optional traffic tiles: TomTom Orbis Maps
+
+## License
+
+MIT — see [LICENSE](LICENSE). Vendored libraries and fonts retain their own
+licenses in `web/vendor/`.
