@@ -1,0 +1,9 @@
+FROM python:3.13-alpine
+
+RUN apk add --no-cache curl
+
+WORKDIR /app
+COPY lookup/maps-lookup.py /app/maps-lookup.py
+
+EXPOSE 8083
+CMD ["python3", "/app/maps-lookup.py"]

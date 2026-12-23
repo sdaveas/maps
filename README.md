@@ -1,0 +1,111 @@
+# Maps
+
+A private, self-hosted maps and navigation PWA: MapLibre GL JS + PMTiles basemap,
+Valhalla routing, Nominatim search/reverse geocoding, opt-in place details, and
+optional TomTom live traffic. Every browser request stays same-origin; API keys
+and upstream calls live on the server.
+
+Built for Greece out of the box (`19.0–30.0°E, 34.5–42.0°N`), but the data
+extract, bbox and services are easy to retarget.
+
+## Features
+
+- Search-first mobile planner with favourites and recent searches
+- Driving, bicycle and pedestrian routing via Valhalla
+- Turn-by-turn navigation HUD, audio cues, rerouting and arrival state
+- Place cards with tap-to-navigate, Call/Website, and opt-in Look up details
+  (phone, website, reviews, Google search, Wikipedia)
+- Map tap selects a rendered POI label/icon with a generous hit area at any
+  zoom, keeping the POI's exact coordinates/name while reverse geocoding only
+  enriches address/contact details
+- Optional live traffic overlay proxied server-side (key never reaches browser)
+- Offline app-shell cache and installed-PWA support; light/dark themes
+
+## Architecture
+
+```
+browser ──HTTPS──▶ Caddy (same origin)
+                    ├─ /              static PWA (web/)
+                    ├─ /valhalla/*    Valhalla 3.9.3   (routing)
+                    ├─ /nominatim/*   Nominatim 5.3    (search/reverse)
+                    ├─ /lookup/*      maps-lookup      (opt-in place details)
+                    ├─ /tiles/*       PMTiles          (Range-served vector tiles)
+                    └─ /traffic/*     TomTom flow tiles (optional, key added here)
+```
+
+Everything behind the front door is loopback-only in the reference setup.
+`compose.yaml` puts the same services on an internal Compose network and binds
+only Caddy to `127.0.0.1:${MAPS_HTTP_PORT:-8080}`.
+
+## Quick start with Docker Compose
+
+```sh
+cp .env.example .env        # optional
+docker compose up -d        # first boot builds Valhalla + Nominatim data (20–60 min)
+docker compose --profile data run --rm maps-data
+# open http://localhost:8080
+```
+
+`http://localhost:8080` is a secure context, so the service worker, geolocation
+and PWA install work. A plain-HTTP LAN IP is not; put HTTPS in front for other
+devices.
+
+Check the stack:
+
+```sh
+scripts/maps-smoke.sh       # defaults to http://127.0.0.1:8080
+node web/check.mjs          # static/unit assertions
+```
+
+### Environment
+
+All keys are optional.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TOMTOM_API_KEY` | empty | Enables `/traffic/*` flow tiles; rest of stack works without it |
+| `MAPS_HTTP_PORT` | `8080` | Localhost port published by Compose |
+| `MAPS_LOOKUP_HOST` | `127.0.0.1` (set to `0.0.0.0` in Compose) | Lookup service bind address |
+| `MAPS_LOOKUP_PORT` | `8083` | Lookup service port |
+
+## Exposing it
+
+The stack has no app-level authentication; access control belongs to the
+network layer. To put it on a Tailscale/VPN or reverse proxy:
+
+- Bind Caddy to the VPN interface (or use `tailscale serve` / a sidecar) and
+  proxy to `127.0.0.1:8080`.
+- Terminate HTTPS at that layer (Tailscale MagicDNS certs, your own DNS/TLS).
+- Keep the URL paths unchanged so the PWA and service worker contract holds.
+
+## Data
+
+- Valhalla and Nominatim import the pinned Geofabrik extract in `compose.yaml`
+  (`greece-261221.osm.pbf`). Update both `tile_urls`/`PBF_URL` to
+  refresh.
+- `scripts/maps-data.sh` downloads a regional Protomaps PMTiles extract into
+  `TILES_DIR` (default `/var/lib/maps/tiles`), keeps the new + previous publish
+  and atomically updates `current.json`. Allowed overrides: `TILES_DIR`, `BBOX`,
+  `MAX_ZOOM`, `BASE_URL`, `FETCH_THREADS`, `MAPS_LOCK_FILE`.
+- In Compose, `docker compose --profile data run --rm maps-data` writes into the
+  `maps-tiles` volume.
+
+## Development
+
+`web/` is plain static JS/CSS/HTML with vendored MapLibre GL JS and pmtiles;
+there is no build step. `node web/check.mjs` runs static assertions.
+
+`lookup/maps-lookup.py` is a stdlib HTTP service (plus `curl` for serialized
+Brave HTML lookups) with in-memory result caching. It fetches outbound pages
+only when the user taps **Look up details**.
+
+`scripts/maps-smoke.sh` covers the routed APIs, PMTiles Range GET, manifest,
+lookup proxy and no-external-runtime-URL guarantee.
+
+## Attribution
+
+- Map data © OpenStreetMap contributors (ODbL)
+- Basemap tiles/styles: Protomaps / OpenStreetMap
+- MapLibre GL JS (BSD-3-Clause), pmtiles (BSD-3-Clause), Protomaps basemaps
+  (BSD-3-Clause), Noto Sans fonts (OFL) — license texts in `web/vendor/`
+- Optional traffic tiles: TomTom Orbis Maps

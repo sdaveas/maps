@@ -1,0 +1,102 @@
+# Self-contained maps stack (see README). Binds only to 127.0.0.1; TLS/VPN
+# exposure is deliberately a separate concern.
+name: maps-local
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAPS_HTTP_PORT:-8080}:8080"
+    environment:
+      TOMTOM_API_KEY: ${TOMTOM_API_KEY:-}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/srv/maps-web:ro
+      - maps-tiles:/var/lib/maps/tiles:ro
+    depends_on:
+      lookup:
+        condition: service_started
+
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:3.9.3@sha256:d438516425e785442562852d2f38d048478b6895bb15850491b81332f85bc4be
+    restart: unless-stopped
+    volumes:
+      - maps-valhalla:/custom_files
+    environment:
+      tile_urls: https://download.geofabrik.de/europe/greece/greece-261221.osm.pbf
+      serve_tiles: "True"
+      build_elevation: "True"
+      build_admins: "True"
+      build_time_zones: "True"
+      build_tar: "True"
+      server_threads: "2"
+    mem_limit: 4g
+    cpus: 2
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS --max-time 10 -X POST http://127.0.0.1:8002/route
+          -H 'Content-Type: application/json'
+          -d '{"locations":[{"lat":37.9838,"lon":23.7275},{"lat":37.9420,"lon":23.6460}],"costing":"auto","directions_options":{"units":"kilometers","language":"en-US"}}'
+          | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("trip",{}).get("legs") else 1)'
+      interval: 15s
+      timeout: 20s
+      retries: 3
+      start_period: 2h
+
+  nominatim:
+    image: mediagis/nominatim:5.3@sha256:168c30e20fbba0c2e8199fca7a8aa2640e8cc1a62f8b05b1958897796fdb38f1
+    restart: unless-stopped
+    volumes:
+      - maps-nominatim:/var/lib/postgresql/16/main
+    environment:
+      PBF_URL: https://download.geofabrik.de/europe/greece/greece-261221.osm.pbf
+      IMPORT_STYLE: full
+      IMPORT_WIKIPEDIA: "false"
+      THREADS: "2"
+      GUNICORN_WORKERS: "2"
+      POSTGRES_SHARED_BUFFERS: 1GB
+      POSTGRES_MAINTENANCE_WORK_MEM: 1GB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 2GB
+    shm_size: 1g
+    mem_limit: 4g
+    cpus: 2
+    depends_on:
+      valhalla:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 http://127.0.0.1:8080/status.php | grep -qx OK"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 2h
+
+  lookup:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.lookup
+    restart: unless-stopped
+    environment:
+      MAPS_LOOKUP_HOST: 0.0.0.0
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8083/lookup/ | grep -q 400"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # One-shot tile fetcher: docker compose --profile data run --rm maps-data
+  maps-data:
+    profiles: ["data"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.maps-data
+    volumes:
+      - maps-tiles:/var/lib/maps/tiles
+
+volumes:
+  maps-tiles:
+  maps-valhalla:
+  maps-nominatim:

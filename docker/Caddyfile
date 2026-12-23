@@ -1,0 +1,56 @@
+# Local front door: plain HTTP on :8080, no TLS/DNS/sops.
+# Keep this URL contract when putting TLS/VPN/reverse proxy in front.
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	handle_path /valhalla/* {
+		reverse_proxy valhalla:8002
+	}
+	handle_path /nominatim/* {
+		reverse_proxy nominatim:8080
+	}
+	handle_path /lookup/* {
+		reverse_proxy lookup:8083
+	}
+	handle_path /tiles/* {
+		root * /var/lib/maps/tiles
+		@pmtiles path /greece-*.pmtiles
+		header @pmtiles Content-Type "application/octet-stream"
+		header @pmtiles Cache-Control "public, max-age=31536000, immutable"
+		@current path /current.json
+		header @current Cache-Control "no-store"
+		file_server
+	}
+	# Optional: without TOMTOM_API_KEY the rest of the stack still runs; traffic
+	# requests fail upstream instead of blocking startup.
+	handle_path /traffic/* {
+		@tile {
+			method GET
+			path_regexp tile `^/flow/(?P<style>light|dark)/(?P<z>[0-9]|1[0-9]|2[0-2])/(?P<x>[0-9]{1,7})/(?P<y>[0-9]{1,7})\.png$`
+		}
+		handle @tile {
+			rewrite * /maps/orbis/traffic/flow/raster/tile/{re.tile.z}/{re.tile.x}/{re.tile.y}?apiVersion=2&style={re.tile.style}
+			reverse_proxy https://api.tomtom.com {
+				header_up -*
+				header_up Host api.tomtom.com
+				header_up TomTom-Api-Key {env.TOMTOM_API_KEY}
+				header_up TomTom-Api-Version 2
+				header_up Accept image/png
+				header_up User-Agent "maps"
+				transport http {
+					compression off
+				}
+			}
+		}
+		respond "traffic tile not found" 404
+	}
+	handle {
+		root * /srv/maps-web
+		@manifest path /manifest.webmanifest
+		header @manifest Content-Type "application/manifest+json"
+		file_server
+	}
+}

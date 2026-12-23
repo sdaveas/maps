@@ -1,0 +1,15 @@
+FROM alpine:3.21
+
+ARG TARGETARCH
+ARG PMTILES_VERSION=1.31.2
+
+RUN apk add --no-cache bash curl jq coreutils util-linux \
+    && arch="$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x86_64)" \
+    && curl -fsSL "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_${arch}.tar.gz" \
+       | tar -xz -C /usr/local/bin pmtiles \
+    && mkdir -p /run/lock
+
+COPY scripts/maps-data.sh /usr/local/bin/maps-data.sh
+RUN chmod +x /usr/local/bin/maps-data.sh
+
+ENTRYPOINT ["/usr/local/bin/maps-data.sh"]
