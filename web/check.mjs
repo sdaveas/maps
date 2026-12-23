@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v37-'), 'sw.js: cache version bumped to v37');
+assert.ok(sw.includes('maps-shell-v39-'), 'sw.js: cache version bumped to v39');
 console.log('check.mjs dark-mode OK');
 
 // ---------- opt-in traffic overlay ----------
@@ -154,8 +154,9 @@ assert.ok(html.includes('id="nav-action-row"') && html.indexOf('id="nav-action-r
   'index.html: audio + traffic row, icon-only audio label');
 assert.ok(css.includes('.nav-action-row') && css.includes('.nav-hud .traffic-toggle') && css.includes('border-radius: 14px'),
   'style.css: square 52px traffic/audio buttons in nav row');
-assert.ok(css.includes('.nav-hud .traffic-toggle[aria-pressed="true"]') && css.includes('min-width: 112px'),
-  'style.css: HUD traffic matches dark controls and speed chip aligns with action row');
+assert.ok(css.includes('.nav-hud .traffic-toggle[aria-pressed="true"]') && css.includes('min-width: 72px') && !css.includes('.nav-speed {\n  position: fixed'),
+  'style.css: HUD traffic matches dark controls and speed chip sits in bottom row');
+assert.ok(html.indexOf('id="nav-bottom-row"') < html.indexOf('id="nav-speed"') && html.indexOf('id="nav-speed"') < html.indexOf('id="stop-nav-btn"'), 'index.html: speed chip sits between ETA card and stop button');
 assert.ok(html.indexOf('id="stop-nav-btn"') > html.indexOf('id="nav-bottom-row"'), 'index.html: stop button in bottom row of HUD');
 for (const field of ['street_names', 'verbal_pre_transition_instruction', 'verbal_succinct_transition_instruction', 'roundabout_exit_count']) {
   assert.ok(app.includes(field), `app.js: maneuver enrichment reads ${field}`);
