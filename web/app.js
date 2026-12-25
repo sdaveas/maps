@@ -25,7 +25,7 @@ let recentPlaces = [], favouritePlaces = [];
 const AUDIO_PREFS_KEY = 'maps-nav-audio';
 const nav = {
   active: false, watchId: null, wakeLock: null, currentDist: 0, maneuverIdx: 0,
-  spoken: new Set(), offRouteCount: 0, lastRerouteAt: 0, rerouting: false, lastFix: null,
+  spoken: new Set(), prefetched: new Set(), offRouteCount: 0, lastRerouteAt: 0, rerouting: false, lastFix: null,
   detached: false, gpsError: false, audio: { ping: false, talk: true }, audioCtx: null,
 };
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -1045,7 +1045,7 @@ async function requestRoute({ autoStartWalking = false } = {}) {
     const trip = validateTrip(data);
     route = buildRouteFromTrip(trip, mode);
     if (!route.coords || route.coords.length < 2) throw new Error('No route found between these points. Try different start or destination.');
-    if (nav.active) { nav.currentDist = 0; nav.maneuverIdx = 0; nav.spoken.clear(); nav.offRouteCount = 0; }
+    if (nav.active) { nav.currentDist = 0; nav.maneuverIdx = 0; nav.spoken.clear(); nav.prefetched.clear(); nav.offRouteCount = 0; }
     drawRoute(); renderRouteSummary();
     els.routeLoading.textContent = '';
     if (!nav.active) { setSheetOpen(false); fitRoute(); } // never expand the sheet over a fresh route
@@ -1074,7 +1074,7 @@ async function rerouteFrom(fix) {
     const trip = validateTrip(data);
     route = buildRouteFromTrip(trip, mode);
     if (!route.coords || route.coords.length < 2) throw new Error('No route found.');
-    nav.currentDist = 0; nav.maneuverIdx = 0; nav.spoken.clear(); nav.offRouteCount = 0;
+    nav.currentDist = 0; nav.maneuverIdx = 0; nav.spoken.clear(); nav.prefetched.clear(); nav.offRouteCount = 0;
     drawRoute(); renderRouteSummary();
     els.navStatus.textContent = '';
     speak('Rerouting.');
@@ -1677,10 +1677,26 @@ function nextManeuver() {
 }
 function pickVoice() {
   const voices = window.speechSynthesis?.getVoices?.() || [];
-  return voices.find((v) => /^en[-_]US/i.test(v.lang)) || voices.find((v) => /^en/i.test(v.lang)) || voices[0] || null;
+  // Prefer higher-quality/natural browser voices when falling back locally.
+  const rank = (v) => {
+    const n = `${v.name || ''} ${v.voiceURI || ''}`;
+    if (/natural|neural|premium|enhanced|siri|google us english/i.test(n)) return 0;
+    if (/^en[-_]US/i.test(v.lang)) return 1;
+    return /^en/i.test(v.lang) ? 2 : 3;
+  };
+  return [...voices].sort((a, b) => rank(a) - rank(b))[0] || null;
 }
-function speak(text) {
-  if (!text || !nav.audio.talk || !('speechSynthesis' in window)) return;
+let ttsSeq = 0, ttsAbort = null, ttsSource = null;
+function cancelSpeech() {
+  ttsSeq++;
+  try { ttsAbort?.abort(); } catch { /* already done */ }
+  ttsAbort = null;
+  try { ttsSource?.stop(); } catch { /* not playing */ }
+  ttsSource = null;
+  try { window.speechSynthesis?.cancel(); } catch { /* not supported */ }
+}
+function browserSpeak(text) {
+  if (!('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
@@ -1689,19 +1705,59 @@ function speak(text) {
     window.speechSynthesis.speak(u);
   } catch { /* degrade gracefully */ }
 }
-function hasSpeech() { return 'speechSynthesis' in window; }
+async function serverSpeak(text, seq) {
+  const ctrl = new AbortController();
+  ttsAbort = ctrl;
+  const res = await fetch('/tts/speak', {
+    method: 'POST', signal: ctrl.signal,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: text,
+  });
+  if (!res.ok) throw new Error(`tts HTTP ${res.status}`);
+  const data = await res.arrayBuffer();
+  if (seq !== ttsSeq) return;
+  const ctx = audioCtx();
+  if (!ctx) throw new Error('no audio context');
+  if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+  const audio = await ctx.decodeAudioData(data);
+  if (seq !== ttsSeq) return;
+  try { ttsSource?.stop(); } catch { /* not playing */ }
+  const src = ctx.createBufferSource();
+  src.buffer = audio;
+  src.connect(ctx.destination);
+  ttsSource = src;
+  src.onended = () => { if (ttsSource === src) ttsSource = null; };
+  src.start();
+}
+function prefetchSpeech(text) {
+  if (!text || !nav.audio.talk) return;
+  fetch('/tts/speak?warm=1', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: text,
+  }).catch(() => { /* best effort; speak() covers a cold cache */ });
+}
+function speak(text) {
+  if (!text || !nav.audio.talk) return;
+  cancelSpeech();
+  const seq = ttsSeq;
+  serverSpeak(text, seq).catch((err) => {
+    if (seq !== ttsSeq || err?.name === 'AbortError') return;
+    browserSpeak(text);
+  });
+}
+function hasSpeech() {
+  return !!(window.AudioContext || window.webkitAudioContext) || 'speechSynthesis' in window;
+}
 function unlockSpeech(text = 'Navigation started') {
   if (!nav.audio.talk || !hasSpeech()) return;
-  try {
-    const v = pickVoice();
-    const u = new SpeechSynthesisUtterance(text);
-    if (v) u.voice = v;
-    window.speechSynthesis.speak(u);
-    if (window.speechSynthesis.getVoices().length === 0) {
-      const renew = () => { try { pickVoice(); } catch {} window.speechSynthesis.removeEventListener('voiceschanged', renew); };
-      window.speechSynthesis.addEventListener('voiceschanged', renew);
-    }
-  } catch { /* degrade */ }
+  // Called from the tap gesture so both WebAudio and browser TTS are unlocked.
+  unlockPing();
+  if ('speechSynthesis' in window && window.speechSynthesis.getVoices().length === 0) {
+    const renew = () => { try { pickVoice(); } catch { /* ignore */ } window.speechSynthesis.removeEventListener('voiceschanged', renew); };
+    window.speechSynthesis.addEventListener('voiceschanged', renew);
+  }
+  speak(text);
 }
 function audioCtx() {
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -1773,7 +1829,7 @@ function cycleAudio() {
   nav.audio.talk = next.talk;
   saveAudioPrefs();
   applyAudioButtons();
-  if (prevTalk && !nav.audio.talk) { try { window.speechSynthesis?.cancel(); } catch {} }
+  if (prevTalk && !nav.audio.talk) cancelSpeech();
   if (!prevTalk && nav.audio.talk && nav.active) unlockSpeech('Voice on');
   if (!prevPing && nav.audio.ping) unlockPing();
 }
@@ -1982,6 +2038,10 @@ function onNavPosition(pos) {
   const m = route.maneuvers[nav.maneuverIdx];
   if (m && !nav.spoken.has(nav.maneuverIdx)) {
     const ahead = m.along - nav.currentDist;
+    if (ahead > 100 && ahead <= 400 && !nav.prefetched.has(nav.maneuverIdx)) {
+      nav.prefetched.add(nav.maneuverIdx);
+      prefetchSpeech(m.verbal || m.instruction);
+    }
     if (ahead <= 100) {
       nav.spoken.add(nav.maneuverIdx);
       playPing();
@@ -2021,7 +2081,7 @@ function arrive(fix) {
 function stopNavigation(center = null) {
   if (nav.watchId != null) { navigator.geolocation.clearWatch(nav.watchId); nav.watchId = null; }
   releaseWakeLock();
-  try { window.speechSynthesis?.cancel(); } catch {}
+  cancelSpeech();
   try { nav.audioCtx?.suspend(); } catch {}
   rerouteCtrl?.abort(); rerouteSeq++;
   nav.rerouting = false;
@@ -2047,7 +2107,7 @@ function startNavigation() {
   }
   clearError();
   nav.active = true; nav.currentDist = 0; nav.maneuverIdx = 0;
-  nav.spoken.clear(); nav.offRouteCount = 0; nav.lastRerouteAt = 0; nav.rerouting = false;
+  nav.spoken.clear(); nav.prefetched.clear(); nav.offRouteCount = 0; nav.lastRerouteAt = 0; nav.rerouting = false;
   setNavDetached(false);
   document.body.classList.remove('arrived');
   document.body.classList.add('navigating');

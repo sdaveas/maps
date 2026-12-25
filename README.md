@@ -27,7 +27,7 @@ extract, bbox and services are easy to retarget.
 
 - Search-first mobile planner with favourites and recent searches
 - Driving, bicycle and pedestrian routing via Valhalla
-- Turn-by-turn navigation HUD, audio cues, rerouting and arrival state
+- Turn-by-turn navigation HUD, natural Kokoro voice cues (browser voice fallback), rerouting and arrival state
 - Start walking navigation from your current location while driving (parks
   the car, replans the rest of the trip on foot)
 - Place cards with tap-to-navigate, Call/Website, and opt-in Look up details
@@ -46,6 +46,7 @@ browser ──HTTPS──▶ Caddy (same origin)
                     ├─ /valhalla/*    Valhalla 3.9.3   (routing)
                     ├─ /nominatim/*   Nominatim 5.3    (search/reverse)
                     ├─ /lookup/*      maps-lookup      (opt-in place details)
+                    ├─ /tts/*         maps-tts        (Kokoro navigation voice)
                     ├─ /tiles/*       PMTiles          (Range-served vector tiles)
                     └─ /traffic/*     TomTom flow tiles (optional, key added here)
 ```
@@ -84,6 +85,11 @@ All keys are optional.
 | `MAPS_HTTP_PORT` | `8080` | Localhost port published by Compose |
 | `MAPS_LOOKUP_HOST` | `127.0.0.1` (set to `0.0.0.0` in Compose) | Lookup service bind address |
 | `MAPS_LOOKUP_PORT` | `8083` | Lookup service port |
+| `MAPS_TTS_HOST` | `127.0.0.1` (set to `0.0.0.0` in Compose) | TTS service bind address |
+| `MAPS_TTS_PORT` | `8084` | TTS service port |
+| `MAPS_TTS_VOICE` | `af_heart` | Kokoro voice id |
+| `MAPS_TTS_SPEED` | `1.0` | Kokoro speech rate |
+| `MAPS_ESPEAK_BIN` | `espeak-ng` | espeak-ng binary used to phonemize Greek text |
 
 ## Exposing it
 
@@ -115,6 +121,14 @@ there is no build step. `node web/check.mjs` runs static assertions.
 `lookup/maps-lookup.py` is a stdlib HTTP service (plus `curl` for serialized
 Brave HTML lookups) with in-memory result caching. It fetches outbound pages
 only when the user taps **Look up details**.
+
+`tts/maps-tts.py` serves 24 kHz WAV navigation cues (`POST /tts/speak`,
+`GET /tts/health`) with an in-memory LRU cache. English passages use
+Kokoro-82M. Any Greek-script passage (e.g. an Athens street name inside an
+English instruction) is converted to Greek IPA with `espeak-ng` and passed to
+Kokoro as a phoneme override, so the same voice says the Greek street name in
+the same clip. The PWA falls back to browser SpeechSynthesis when the service
+is unreachable, including offline.
 
 `scripts/maps-smoke.sh` covers the routed APIs, PMTiles Range GET, manifest,
 lookup proxy and no-external-runtime-URL guarantee.

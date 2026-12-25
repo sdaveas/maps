@@ -17,6 +17,8 @@ services:
     depends_on:
       lookup:
         condition: service_started
+      tts:
+        condition: service_started
 
   valhalla:
     image: ghcr.io/valhalla/valhalla-scripted:3.9.3@sha256:d438516425e785442562852d2f38d048478b6895bb15850491b81332f85bc4be
@@ -87,6 +89,23 @@ services:
       retries: 3
       start_period: 5s
 
+  # Natural navigation voice (Kokoro-82M); model weights cached in maps-tts.
+  # First start downloads ~330 MB from Hugging Face; the PWA falls back to
+  # browser speech whenever /tts/ is unreachable.
+  tts:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.tts
+    restart: unless-stopped
+    volumes:
+      - maps-tts:/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/health', timeout=5)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
   # One-shot tile fetcher: docker compose --profile data run --rm maps-data
   maps-data:
     profiles: ["data"]
@@ -100,3 +119,4 @@ volumes:
   maps-tiles:
   maps-valhalla:
   maps-nominatim:
+  maps-tts:

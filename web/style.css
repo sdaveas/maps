@@ -447,8 +447,8 @@ body.place-open .maplibregl-ctrl-bottom-right {
   background: var(--hud-bg); color: var(--hud-ink); border: 1px solid var(--hud-border);
   box-shadow: var(--shadow);
 }
-.nav-walk-btn { grid-column: 1; }
-.nav-recenter-btn { grid-column: 2; }
+.nav-walk-btn { grid-column: 2; }
+.nav-recenter-btn { grid-column: 1; }
 .nav-recenter-btn:hover,
 .nav-walk-btn:hover { background: color-mix(in srgb, var(--hud-ink) 12%, var(--hud-bg)); }
 .nav-recenter-btn[hidden],

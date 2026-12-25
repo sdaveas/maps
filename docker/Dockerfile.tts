@@ -1,0 +1,22 @@
+FROM python:3.13-slim
+
+# espeak-ng provides phonemization for Kokoro/misaki and Greek IPA.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends espeak-ng \
+ && rm -rf /var/lib/apt/lists/*
+
+# CPU-only torch keeps the image smaller than the default CUDA wheels.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
+ && pip install --no-cache-dir kokoro \
+ && python -m spacy download en_core_web_sm
+
+WORKDIR /app
+COPY tts/maps-tts.py /app/maps-tts.py
+
+ENV MAPS_TTS_HOST=0.0.0.0 \
+    MAPS_TTS_PORT=8084 \
+    HF_HOME=/data \
+    PYTHONUNBUFFERED=1
+
+EXPOSE 8084
+CMD ["python", "/app/maps-tts.py"]

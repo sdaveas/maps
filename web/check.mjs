@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v42-'), 'sw.js: cache version bumped to v42');
+assert.ok(sw.includes('maps-shell-v43-'), 'sw.js: cache version bumped to v43');
 console.log('check.mjs dark-mode OK');
 
 // ---------- opt-in traffic overlay ----------
@@ -142,16 +142,18 @@ assert.ok(app.includes('detached: nav.detached') && app.includes('recenterVisibl
 assert.ok(css.includes('.nav-recenter-btn') && css.includes('.nav-walk-btn[hidden] { display: none; }')
   && css.includes('.nav-recenter-btn[hidden],')
   && /\.nav-recenter-btn,\s*\.nav-walk-btn \{[^}]*width: 52px; height: 52px/s.test(css)
-  && css.includes('.nav-recenter-btn { grid-column: 2; }'),
+  && css.includes('.nav-walk-btn { grid-column: 2; }')
+  && css.includes('.nav-recenter-btn { grid-column: 1; }'),
   'style.css: icon-only 52px recenter button aligned in nav-side grid');
 assert.ok(html.includes('id="nav-walk-btn"') && /id="nav-walk-btn"[^>]*hidden[^>]*disabled/.test(html)
   && html.includes('aria-label="Start walking from your current location"')
-  && html.indexOf('id="nav-side"') < html.indexOf('id="nav-walk-btn"')
-  && html.indexOf('id="nav-walk-btn"') < html.indexOf('id="nav-recenter-btn"')
+  && html.indexOf('id="nav-side"') < html.indexOf('id="nav-recenter-btn"')
+  && html.indexOf('id="nav-recenter-btn"') < html.indexOf('id="nav-walk-btn"')
   && !/<span>(Walk|Reset)<\/span>/.test(html),
   'index.html: hidden icon-only Start walking button in nav side stack');
 assert.ok(css.includes('.nav-side') && css.includes('grid-template-columns: 52px 52px')
-  && css.includes('.nav-walk-btn { grid-column: 1; }')
+  && css.includes('.nav-walk-btn { grid-column: 2; }')
+  && css.includes('.nav-recenter-btn { grid-column: 1; }')
   && css.includes('.nav-action-row { grid-column: 1 / -1;')
   && css.includes('.nav-walk-btn[hidden] { display: none; }'),
   'style.css: icon-only walk/recenter buttons align to the two-button HUD grid');
@@ -206,6 +208,9 @@ assert.ok(app.includes('nav.gpsError') && app.includes('err.code === 1'), 'app.j
 assert.ok(app.includes('bearing: 0, pitch: 0'), 'app.js: north-up reset / reduced-motion pose');
 assert.ok(app.includes('getBearing') && app.includes('getPitch') && app.includes('distanceToTurnM'), 'app.js: __maps camera/nav debug hooks');
 assert.ok(app.includes('m.verbal || m.instruction'), 'app.js: speech prefers verbal instruction');
+assert.ok(app.includes("fetch('/tts/speak'") && app.includes('decodeAudioData') && app.includes('browserSpeak(text)'),
+  'app.js: navigation voice uses server TTS with browser speech fallback');
+assert.ok(sw.includes("url.pathname.startsWith('/tts/')"), 'sw.js: never caches TTS responses');
 assert.ok(app.includes('haversineMeters(start, p)') && app.includes('.sort((a, b) => a.d - b.d || a.i - b.i)'), 'app.js: search results sorted by distance from route start');
 assert.ok(css.includes('.nav-hud { position: fixed; inset: 0;') && css.includes('pointer-events: none'), 'style.css: full-screen pointer-events:none HUD overlay');
 assert.ok(css.includes('.nav-turn-card') && css.includes('.nav-speed') && css.includes('.mk-gps::before'), 'style.css: turn card, speed chip, GPS arrow');
