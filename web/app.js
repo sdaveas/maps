@@ -1698,6 +1698,7 @@ function cancelSpeech() {
 function browserSpeak(text) {
   if (!('speechSynthesis' in window)) return;
   try {
+    setAmbientAudio();
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     const v = pickVoice(); if (v) u.voice = v;
@@ -1759,7 +1760,13 @@ function unlockSpeech(text = 'Navigation started') {
   }
   speak(text);
 }
+function setAmbientAudio() {
+  // Safari/iOS: mix navigation voice over other apps instead of interrupting them.
+  // Chromium ignores this (unsupported), and Web Audio doesn't take Android focus anyway.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch { /* unsupported */ }
+}
 function audioCtx() {
+  setAmbientAudio();
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
   if (!nav.audioCtx) { try { nav.audioCtx = new AC(); } catch { return null; } }

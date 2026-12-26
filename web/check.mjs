@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v43-'), 'sw.js: cache version bumped to v43');
+assert.ok(sw.includes('maps-shell-v44-'), 'sw.js: cache version bumped to v44');
 console.log('check.mjs dark-mode OK');
 
 // ---------- opt-in traffic overlay ----------
@@ -210,6 +210,8 @@ assert.ok(app.includes('getBearing') && app.includes('getPitch') && app.includes
 assert.ok(app.includes('m.verbal || m.instruction'), 'app.js: speech prefers verbal instruction');
 assert.ok(app.includes("fetch('/tts/speak'") && app.includes('decodeAudioData') && app.includes('browserSpeak(text)'),
   'app.js: navigation voice uses server TTS with browser speech fallback');
+assert.ok(app.includes('setAmbientAudio') && app.includes("navigator.audioSession.type = 'ambient'"),
+  'app.js: voice mixes over music in ambient audio session');
 assert.ok(sw.includes("url.pathname.startsWith('/tts/')"), 'sw.js: never caches TTS responses');
 assert.ok(app.includes('haversineMeters(start, p)') && app.includes('.sort((a, b) => a.d - b.d || a.i - b.i)'), 'app.js: search results sorted by distance from route start');
 assert.ok(css.includes('.nav-hud { position: fixed; inset: 0;') && css.includes('pointer-events: none'), 'style.css: full-screen pointer-events:none HUD overlay');

@@ -1,6 +1,6 @@
 /* maps service worker: app-shell cache only. Never caches
    /tiles/, /traffic/, /valhalla/, /nominatim/, /lookup/ or /tts/ responses, Range or no-store requests. */
-const CACHE = 'maps-shell-v43-2026-12-26';
+const CACHE = 'maps-shell-v44-2026-12-26';
 const PRECACHE = [
   './',
   './index.html',
