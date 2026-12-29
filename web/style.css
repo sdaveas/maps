@@ -87,6 +87,16 @@ button, input { font: inherit; }
 .fav-toggle:hover { background: var(--icon-hover); color: var(--ink); }
 .fav-toggle[aria-expanded="true"] { color: var(--fav); }
 .fav-toggle svg { display: block; }
+.mic-btn {
+  flex: none; width: 48px; height: 48px; min-width: 48px; min-height: 48px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer;
+}
+.mic-btn:hover { background: var(--icon-hover); color: var(--ink); }
+.mic-btn[aria-pressed="true"] { color: #fff; background: var(--danger); }
+.mic-btn:disabled { opacity: .55; cursor: default; }
+.mic-btn svg { display: block; }
+.mic-btn[hidden] { display: none; }
 .search-results {
   position: absolute; z-index: 30; top: calc(100% + 8px); left: 0; right: 0;
   background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;

@@ -1720,6 +1720,8 @@ async function serverSpeak(text, seq) {
   const ctx = audioCtx();
   if (!ctx) throw new Error('no audio context');
   if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+  // Outside a user gesture resume() can stay suspended; let caller fall back to browser TTS.
+  if (ctx.state !== 'running') throw new Error('audio context locked');
   const audio = await ctx.decodeAudioData(data);
   if (seq !== ttsSeq) return;
   try { ttsSource?.stop(); } catch { /* not playing */ }
@@ -2169,6 +2171,252 @@ function updateOfflineBanner() {
   els.offlineBanner.hidden = navigator.onLine;
 }
 
+// ---------- Ask Ash (voice + shared assistant gateway) ----------
+const ASH_APP_ID = 'maps.br3.space';
+const ASH_TOKEN_KEY = 'maps-ash-token';
+const ASH_SESSION_KEY = 'maps-ash-session';
+const VOICE_LANG_KEY = 'maps-voice-lang';
+let ashRecognition = null;
+let ashBusy = false;
+function ashUuid() {
+  try { if (crypto.randomUUID) return crypto.randomUUID(); } catch { /* fall through */ }
+  const b = new Uint8Array(16);
+  try { crypto.getRandomValues(b); } catch { for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); }
+  return [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+function ashToken() {
+  let tok = '';
+  try { tok = localStorage.getItem(ASH_TOKEN_KEY) || ''; } catch { /* storage blocked */ }
+  if (tok) return tok;
+  const entered = window.prompt('Ash token');
+  if (entered === null) return '';
+  tok = entered.trim();
+  if (!tok) return '';
+  try { localStorage.setItem(ASH_TOKEN_KEY, tok); } catch { /* session-only */ }
+  return tok;
+}
+function ashSessionId() {
+  let s = '';
+  try { s = localStorage.getItem(ASH_SESSION_KEY) || ''; } catch { /* storage blocked */ }
+  if (!s) {
+    s = ashUuid();
+    try { localStorage.setItem(ASH_SESSION_KEY, s); } catch { /* session-only */ }
+  }
+  return s;
+}
+function ashVoiceLang() {
+  let v = '';
+  try { v = localStorage.getItem(VOICE_LANG_KEY) || ''; } catch { /* storage blocked */ }
+  if (v === 'el-GR' || v === 'en-US') return v;
+  return String(navigator.language || 'en').toLowerCase().startsWith('el') ? 'el-GR' : 'en-US';
+}
+function ashSetVoiceLang(v) { try { localStorage.setItem(VOICE_LANG_KEY, v); } catch { /* session-only */ } }
+function ashContext() {
+  const loc = start || nav.lastFix || (map ? { lat: map.getCenter().lat, lon: map.getCenter().lng } : null);
+  return {
+    ...(loc ? { lat: Number(Number(loc.lat).toFixed(6)), lon: Number(Number(loc.lon).toFixed(6)) } : {}),
+    mode,
+    lang: ashVoiceLang(),
+    dest: dest ? { lat: dest.lat, lon: dest.lon, label: dest.label } : null,
+    routeActive: !!route,
+    navigating: !!nav.active,
+    theme: currentTheme,
+  };
+}
+function speakAssistant(text) {
+  if (!text || !hasSpeech()) return;
+  cancelSpeech();
+  unlockPing();
+  const seq = ttsSeq;
+  serverSpeak(text, seq).catch((err) => {
+    if (seq !== ttsSeq || err?.name === 'AbortError') return;
+    browserSpeak(text);
+  });
+}
+function ashSetMode(newMode) {
+  if (!['auto', 'bicycle', 'pedestrian'].includes(newMode) || newMode === mode) return;
+  mode = newMode;
+  applyModeButtons();
+  if (nav.active) stopNavigation();
+  rerouteCtrl?.abort(); rerouteSeq++;
+  if (start && dest) { clearRouteDisplay(); requestRoute(); }
+}
+function ashShowPlaces(rawPlaces) {
+  const places = (Array.isArray(rawPlaces) ? rawPlaces : []).map((raw) => {
+    const p = normalizePlace(raw);
+    if (!p) return null;
+    if (typeof raw?.distance === 'number' && isFinite(raw.distance)) p.distance = raw.distance;
+    if (typeof raw?.rating === 'number' && isFinite(raw.rating)) p.rating = raw.rating;
+    if (typeof raw?.ratingCount === 'number' && isFinite(raw.ratingCount)) p.ratingCount = raw.ratingCount;
+    if (raw?.ratingSource) p.ratingSource = String(raw.ratingSource);
+    return p;
+  }).filter(Boolean);
+  if (!places.length) { setSearchStatus('No places found.'); return; }
+  searchTarget = 'dest';
+  updateSearchModeUi();
+  hidePlaceCard();
+  closeResults();
+  listMode = 'search';
+  setFavExpanded(false);
+  searchHadResults = true;
+  setSearchStatus(`${places.length} result${places.length === 1 ? '' : 's'} found.`);
+  for (const p of places) els.searchResults.appendChild(makeResultRow(p, { outside: !inCoverage(p.lat, p.lon) }));
+  els.searchResults.hidden = false;
+}
+function ashNavigate(action) {
+  const d = normalizePlace(action.destination);
+  if (!d || !inCoverage(d.lat, d.lon)) return;
+  if (['auto', 'bicycle', 'pedestrian'].includes(action.mode) && action.mode !== mode) {
+    mode = action.mode;
+    applyModeButtons();
+  }
+  searchTarget = 'dest';
+  updateSearchModeUi();
+  const s = action.start ? normalizePlace(action.start) : null;
+  if (s && inCoverage(s.lat, s.lon)) setStart({ ...s, label: action.start.label || s.label || 'My location' });
+  pickPlace(d);
+  if (!start) useMyLocation('start');
+}
+function applyAshActions(actions) {
+  if (!Array.isArray(actions)) return;
+  for (const action of actions) {
+    if (!action || typeof action !== 'object') continue;
+    if (action.type === 'set_mode') ashSetMode(action.mode);
+    else if (action.type === 'show_places') ashShowPlaces(action.places);
+    else if (action.type === 'navigate') ashNavigate(action);
+  }
+}
+async function askAsh(text) {
+  if (ashBusy || !text || !String(text).trim()) return;
+  const token = ashToken();
+  if (!token) return;
+  const btn = els.ashVoiceBtn;
+  ashBusy = true;
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+  closeResults();
+  setSearchStatus('Asking Ash…');
+  try {
+    const res = await fetch('/ash/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        appId: ASH_APP_ID, sessionId: ashSessionId(),
+        input: { type: 'text', text: String(text) },
+        context: ashContext(), output: ['text', 'audio'], stream: true,
+      }),
+    });
+    if (res.status === 401) {
+      try { localStorage.removeItem(ASH_TOKEN_KEY); } catch { /* storage blocked */ }
+      setSearchStatus('');
+      showError('Ash token rejected. Try again to enter it.');
+      return;
+    }
+    if (!res.ok || !res.body) {
+      let msg = `HTTP ${res.status}`;
+      try { const j = await res.json(); if (j?.error) msg = j.error; } catch { /* not JSON */ }
+      setSearchStatus('');
+      showError(`Ash: ${msg}`);
+      return;
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '', final = null, failure = null;
+    const handleLine = (line) => {
+      if (!line.trim()) return;
+      let msg;
+      try { msg = JSON.parse(line); } catch { return; }
+      if (msg.type === 'status') setSearchStatus(msg.text || '');
+      else if (msg.type === 'result') final = msg;
+      else if (msg.type === 'error') failure = msg.message || 'failed';
+    };
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { handleLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    }
+    buf += dec.decode();
+    if (buf) handleLine(buf);
+    if (failure) { setSearchStatus(''); showError(`Ash: ${failure}`); return; }
+    if (!final) { setSearchStatus(''); showError('Ash: no reply.'); return; }
+    setSearchStatus('');
+    if (final.text) speakAssistant(final.text);
+    applyAshActions(final.actions);
+  } catch {
+    setSearchStatus('');
+    showError('Could not reach Ash.');
+  } finally {
+    ashBusy = false;
+    if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+  }
+}
+function initAshVoice() {
+  const btn = els.ashVoiceBtn;
+  if (!btn) return;
+  const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Ctor) { btn.hidden = true; return; }
+  btn.hidden = false;
+  let pressTimer = null, longPressed = false;
+  const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    longPressed = false;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => {
+      longPressed = true;
+      const next = ashVoiceLang() === 'el-GR' ? 'en-US' : 'el-GR';
+      ashSetVoiceLang(next);
+      setSearchStatus(next === 'el-GR' ? 'Voice language: Greek' : 'Voice language: English');
+      setTimeout(() => { if (!ashRecognition && !ashBusy) setSearchStatus(''); }, 1500);
+    }, 600);
+  });
+  btn.addEventListener('pointerup', cancelPress);
+  btn.addEventListener('pointerleave', cancelPress);
+  btn.addEventListener('pointercancel', cancelPress);
+  btn.addEventListener('click', () => {
+    if (longPressed) { longPressed = false; return; }
+    if (ashBusy) return;
+    if (ashRecognition) { try { ashRecognition.stop(); } catch { /* already stopped */ } return; }
+    // Unlock audio synchronously inside the tap gesture so the Ash reply can speak.
+    unlockPing();
+    if (!ashToken()) return;
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) return;
+    const rec = new Rec();
+    ashRecognition = rec;
+    rec.lang = ashVoiceLang();
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    let transcript = '';
+    btn.setAttribute('aria-pressed', 'true');
+    setSearchStatus('Listening…');
+    rec.onresult = (ev) => {
+      const alt = ev.results?.[0]?.[0];
+      transcript = String(alt?.transcript || '').trim();
+    };
+    rec.onerror = (ev) => {
+      const err = ev?.error;
+      if (err === 'no-speech') setSearchStatus('No speech heard.');
+      else if (err === 'not-allowed' || err === 'service-not-allowed') { setSearchStatus(''); showError('Microphone permission denied.'); }
+      else if (err !== 'aborted') { setSearchStatus(''); showError('Voice input failed. Try again.'); }
+    };
+    rec.onend = () => {
+      if (ashRecognition === rec) ashRecognition = null;
+      btn.setAttribute('aria-pressed', 'false');
+      if (transcript) void askAsh(transcript);
+      else if (els.searchStatus.textContent === 'Listening…') setSearchStatus('');
+    };
+    try { rec.start(); } catch {
+      ashRecognition = null;
+      btn.setAttribute('aria-pressed', 'false');
+      setSearchStatus('');
+      showError('Could not start voice input.');
+    }
+  });
+}
+
 // ---------- boot ----------
 async function loadStyle(tile, theme = currentTheme) {
   const file = theme === 'dark' ? './style-dark.json' : './style.json';
@@ -2180,7 +2428,7 @@ async function loadStyle(tile, theme = currentTheme) {
 }
 async function init() {
   for (const id of ['search-input','search-results','search-status','start-label','dest-label',
-    'start-search-btn','dest-search-btn','swap-endpoints','fav-toggle','open-planner-btn','planner-close',
+    'start-search-btn','dest-search-btn','swap-endpoints','fav-toggle','ash-voice-btn','open-planner-btn','planner-close',
     'place-card','place-name','place-address','place-meta','place-close','place-navigate-btn','place-call','place-website','place-google',
     'place-lookup-btn','place-resources','place-res-call','place-res-website','place-res-reviews','place-res-wiki','place-lookup-status',
     'place-details-dialog','place-details-title','place-details-text','place-details-link',
@@ -2226,6 +2474,7 @@ async function init() {
   els.searchInput.addEventListener('focus', onSearchFocus);
   els.searchInput.addEventListener('blur', () => setTimeout(() => { if (!els.searchResults.contains(document.activeElement)) closeResults(); }, 150));
   els.favToggle?.addEventListener('click', onFavToggle);
+  initAshVoice();
   els.startSearchBtn?.addEventListener('click', focusStartSearch);
   els.openPlannerBtn?.addEventListener('click', () => setPanelOpen(true));
   els.plannerClose?.addEventListener('click', () => setPanelOpen(false));
@@ -2335,6 +2584,7 @@ async function init() {
   refreshEndpointUI();
   updateStartNavBtn();
   window.__maps = { decodePolyline6, haversineMeters, setStart, setDest, buildRouteFromTrip, turnIconKind,
+    askAsh, applyAshActions, speakAssistant, ashContext,
     mapInstance: () => map,
     theme: () => currentTheme, setTheme: (t, persist = false) => setTheme(t, { persist }),
     setTraffic: (on, persist = false) => setTraffic(on, { persist }),

@@ -52,7 +52,20 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v44-'), 'sw.js: cache version bumped to v44');
+assert.ok(sw.includes('maps-shell-v45-'), 'sw.js: cache version bumped to v45');
+assert.ok(sw.includes("url.pathname.startsWith('/ash/')"), 'sw.js: never caches /ash/');
+assert.ok(html.includes('id="ash-voice-btn"') && html.includes('aria-pressed="false"') && html.includes('aria-label="Ask Ash"'),
+  'index.html: Ask Ash mic button');
+assert.ok(css.includes('.mic-btn') && css.includes('.mic-btn[aria-pressed="true"]'), 'style.css: mic button styles');
+assert.ok(app.includes("fetch('/ash/command'") && app.includes("appId: ASH_APP_ID") && app.includes("stream: true")
+  && app.includes('function speakAssistant') && app.includes('function applyAshActions')
+  && app.includes('function ashShowPlaces') && app.includes('function ashNavigate') && app.includes('function ashSetMode')
+  && app.includes('function initAshVoice') && app.includes('initAshVoice()')
+  && app.includes('webkitSpeechRecognition') && app.includes('maps-ash-token') && app.includes('maps-voice-lang'),
+  'app.js: Ash command stream, actions, TTS helper and Web Speech mic wired');
+assert.ok(app.includes("action.type === 'show_places'") && app.includes("action.type === 'navigate'") && app.includes("action.type === 'set_mode'")
+  && app.includes('els.ashVoiceBtn'), 'app.js: handles maps Ash actions and mic element');
+console.log('check.mjs ash OK');
 console.log('check.mjs dark-mode OK');
 
 // ---------- opt-in traffic overlay ----------
