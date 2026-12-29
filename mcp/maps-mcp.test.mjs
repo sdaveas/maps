@@ -1,11 +1,12 @@
 import assert from "node:assert";
 import http from "node:http";
-import { handleRpc, configFromEnv, normalizeNominatim, haversineMeters, inCoverage } from "./maps-mcp.mjs";
+import { handleRpc, configFromEnv, normalizeNominatim, normalizeReverse, haversineMeters, inCoverage } from "./maps-mcp.mjs";
 
 // Stub Nominatim/Valhalla/lookup on ephemeral ports.
 const state = {
-  search: [], lookup: {}, route: null, routeStatus: 200, calls: { search: 0, lookup: 0, route: 0 },
-  lastRouteBody: null, lastSearchUrl: null,
+  search: [], lookup: {}, route: null, routeStatus: 200, reverse: null, reverseStatus: 200,
+  calls: { search: 0, lookup: 0, route: 0, reverse: 0 },
+  lastRouteBody: null, lastSearchUrl: null, lastReverseUrl: null,
 };
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, "http://x");
@@ -13,6 +14,11 @@ const server = http.createServer((req, res) => {
   if (u.pathname === "/search") {
     state.calls.search++; state.lastSearchUrl = req.url;
     return send(200, state.search);
+  }
+  if (u.pathname === "/reverse") {
+    state.calls.reverse++; state.lastReverseUrl = req.url;
+    if (state.reverseStatus !== 200) return send(state.reverseStatus, { error: "reverse failed" });
+    return send(200, state.reverse || {});
   }
   if (u.pathname === "/lookup") {
     state.calls.lookup++;
@@ -55,7 +61,7 @@ const call = async (name, args) => {
   assert.equal(init.result.protocolVersion, "2025-06-18");
   assert.equal(await handleRpc({ jsonrpc: "2.0", method: "notifications/initialized" }, cfg), null);
   const list = await handleRpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }, cfg);
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["search_places", "navigate", "set_mode", "route_summary"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["reverse_geocode", "search_places", "navigate", "set_mode", "route_summary"]);
   const bad = await handleRpc({ jsonrpc: "2.0", id: 3, method: "nope" }, cfg);
   assert.equal(bad.error.code, -32601);
   const unk = await call("nope", {});
@@ -68,9 +74,46 @@ const call = async (name, args) => {
   assert.equal(normalizeNominatim(item("Kafe Neon", 37.98, 23.72)).address, "Odos 1, Athens");
   assert.equal(normalizeNominatim({ display_name: "A, B", lat: "1", lon: "2" }).name, "A");
   assert.equal(normalizeNominatim({ name: "X", lat: "nan", lon: "2" }), null);
+  const rev = normalizeReverse({ display_name: "9 Odos 1, Athens, Greece", lat: "37.98", lon: "23.72", address: { house_number: "9", road: "Odos 1", suburb: "Zografou", municipality: "Athens", postcode: "157 73", country: "Greece" } });
+  assert.deepEqual(rev, { display_name: "9 Odos 1, Athens, Greece", street: "Odos 1", house_number: "9", area: "Zografou", city: "Athens", postcode: "157 73", country: "Greece", lat: 37.98, lon: 23.72 });
+  assert.equal(normalizeReverse({ address: { pedestrian: "Dionysiou Areopagitou" } }).street, "Dionysiou Areopagitou");
+  assert.equal(normalizeReverse({}), null);
   const d = haversineMeters({ lat: 37.98, lon: 23.72 }, { lat: 37.99, lon: 23.72 });
   assert.ok(d > 1100 && d < 1120, `haversine ${d}`);
   assert.ok(inCoverage(37.98, 23.72) && !inCoverage(48.85, 2.35));
+}
+
+// --- reverse_geocode ---
+{
+  state.reverse = { display_name: "9 Odos 1, Zografou, Athens, Greece", lat: "37.98", lon: "23.72", address: { house_number: "9", road: "Odos 1", suburb: "Zografou", municipality: "Athens", postcode: "157 73", country: "Greece" } };
+  const { isError, payload } = await call("reverse_geocode", { lat: 37.98, lon: 23.72 });
+  assert.equal(isError, false);
+  assert.equal(payload.street, "Odos 1");
+  assert.equal(payload.house_number, "9");
+  assert.equal(payload.area, "Zografou");
+  assert.equal(payload.city, "Athens");
+  assert.equal(payload.postcode, "157 73");
+  assert.equal(payload.country, "Greece");
+  assert.equal(payload.lat, 37.98);
+  assert.equal(payload.lon, 23.72);
+  const q = new URLSearchParams(state.lastReverseUrl.split("?")[1]);
+  assert.equal(q.get("format"), "jsonv2");
+  assert.equal(q.get("lat"), "37.98");
+  assert.equal(q.get("lon"), "23.72");
+  assert.equal(q.get("zoom"), "18");
+  assert.equal(q.get("addressdetails"), "1");
+
+  assert.equal((await call("reverse_geocode", { lat: 37.98 })).isError, true);
+  assert.equal((await call("reverse_geocode", { lat: "x", lon: 1 })).isError, true);
+  state.reverseStatus = 500;
+  const fail = await call("reverse_geocode", { lat: 37.98, lon: 23.72 });
+  assert.equal(fail.isError, true);
+  state.reverseStatus = 200;
+  state.reverse = {};
+  const empty = await call("reverse_geocode", { lat: 37.98, lon: 23.72 });
+  assert.equal(empty.isError, true);
+  assert.match(empty.payload.error, /no address found/);
+  state.reverse = null;
 }
 
 // --- search: near + distance sort, no min_rating means no lookup ---

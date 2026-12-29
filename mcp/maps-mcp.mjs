@@ -57,6 +57,25 @@ async function fetchJson(url, { method = "GET", body, timeoutMs = 8000, signal }
   return data;
 }
 
+export function normalizeReverse(item) {
+  if (!item || typeof item !== "object") return null;
+  const a = item.address && typeof item.address === "object" ? item.address : {};
+  const lat = Number(item.lat), lon = Number(item.lon);
+  const road = a.road || a.pedestrian || a.footway || a.path || a.cycleway || null;
+  const display = String(item.display_name || "").trim();
+  if (!display && !road) return null;
+  return {
+    display_name: display || null,
+    street: road || null,
+    house_number: a.house_number || null,
+    area: a.neighbourhood || a.suburb || a.quarter || a.hamlet || null,
+    city: a.city || a.town || a.village || a.municipality || null,
+    postcode: a.postcode || null,
+    country: a.country || null,
+    ...(isFiniteNum(lat) && isFiniteNum(lon) ? { lat, lon } : {}),
+  };
+}
+
 export function normalizeNominatim(item) {
   const lat = Number(item?.lat), lon = Number(item?.lon);
   if (!isFinite(lat) || !isFinite(lon)) return null;
@@ -112,6 +131,22 @@ function parseRating(reviews) {
 
 async function callTool(name, args, cfg) {
   switch (name) {
+    case "reverse_geocode": {
+      if (!isFiniteNum(args.lat) || !isFiniteNum(args.lon)) throw new Error("lat and lon are required numbers");
+      const u = new URL(cfg.nominatim + "/reverse");
+      u.searchParams.set("format", "jsonv2");
+      u.searchParams.set("lat", String(args.lat));
+      u.searchParams.set("lon", String(args.lon));
+      u.searchParams.set("zoom", "18");
+      u.searchParams.set("addressdetails", "1");
+      u.searchParams.set("extratags", "1");
+      const data = await fetchJson(u, { timeoutMs: 8000 });
+      const out = normalizeReverse(data);
+      if (!out) throw new Error("no address found for those coordinates");
+      if (args.lat !== undefined) out.lat = Number(args.lat);
+      if (args.lon !== undefined) out.lon = Number(args.lon);
+      return out;
+    }
     case "search_places": {
       const query = typeof args.query === "string" ? args.query.trim() : "";
       if (!query) throw new Error("query is required");
@@ -266,6 +301,18 @@ async function valhallaSummary(from, to, mode, cfg) {
 }
 
 export const TOOLS = [
+  {
+    name: "reverse_geocode",
+    description: "Reverse geocode coordinates to a postal address: street name, house number, area/neighbourhood, city, postcode, country. Use with the user's known lat/lon when asked where they are, what street/address they are on, or which area they are in.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        lat: { type: "number", description: "Latitude" },
+        lon: { type: "number", description: "Longitude" },
+      },
+      required: ["lat", "lon"],
+    },
+  },
   {
     name: "search_places",
     description: "Search places by name/category (e.g. 'coffee', 'pharmacy'). Optional near_lat/near_lon adds distance and enables distance sort; min_rating filters to places whose rating is at least that value (places without a known rating are dropped and counted in unrated_count).",
