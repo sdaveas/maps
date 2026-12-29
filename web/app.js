@@ -2373,12 +2373,13 @@ function applyAshActions(actions) {
     else if (action.type === 'navigate') ashNavigate(action);
   }
 }
+const ASH_LOG_TTL_MS = 10000;
 function ashLogOpen(open) {
   const panel = els.ashLog;
   if (!panel) return;
   panel.hidden = !open;
   els.ashLogToggle?.setAttribute('aria-expanded', String(!!open));
-  if (open && els.ashLogBody) els.ashLogBody.scrollTop = els.ashLogBody.scrollHeight;
+  if (open && els.ashLogBody) els.ashLogBody.scrollTop = 0;
 }
 function ashLogClock() {
   try { return new Date().toLocaleTimeString([], { hour12: false }); } catch { return ''; }
@@ -2396,14 +2397,18 @@ function ashLogAdd(kind, label, text = '') {
   value.className = 'ash-log-text';
   value.textContent = text;
   entry.append(meta, value);
-  body.appendChild(entry);
-  body.scrollTop = body.scrollHeight;
+  body.prepend(entry);
+  body.scrollTop = 0;
+  const expire = setTimeout(() => {
+    entry.remove();
+    if (!body.children.length && !ashBusy) ashLogOpen(false);
+  }, ASH_LOG_TTL_MS);
   return {
     update(nextText, nextLabel = label) {
       if (nextText !== undefined) value.textContent = nextText;
       meta.textContent = `${ashLogClock()} · ${nextLabel}`;
-      body.scrollTop = body.scrollHeight;
     },
+    expiresIn: () => expire,
   };
 }
 function ashLogContext(ctx) {
@@ -2530,6 +2535,7 @@ async function askAsh(text, { source = 'text' } = {}) {
   } finally {
     ashBusy = false;
     if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    if (!els.ashLogBody?.children.length) ashLogOpen(false);
   }
 }
 function initAshVoice() {

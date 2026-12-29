@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v48-'), 'sw.js: cache version bumped to v48');
+assert.ok(sw.includes('maps-shell-v49-'), 'sw.js: cache version bumped to v49');
 assert.ok(sw.includes("url.pathname.startsWith('/ash/')"), 'sw.js: never caches /ash/');
 assert.ok(html.includes('id="ash-voice-btn"') && html.includes('aria-pressed="false"') && html.includes('aria-label="Ask Ash"'),
   'index.html: Ask Ash mic button');
@@ -73,10 +73,13 @@ assert.ok(html.includes('id="ash-log-toggle"') && html.includes('id="ash-log"') 
 assert.ok(app.includes('function ashLogAdd') && app.includes('function ashLogOpen') && app.includes('function ashLogContext')
   && app.includes('function ashLogAction') && app.includes("msg.type === 'delta'") && app.includes("source === 'voice'")
   && app.includes("askAsh(transcript, { source: 'voice' })") && app.includes("ashLogOpen(true)")
-  && app.includes('Reply · streaming') && app.includes('Completed in '),
-  'app.js: Ash log shows transcript, context, live stream deltas, actions and timing');
-assert.ok(css.includes('.ash-log {') && css.includes('.ash-log-toggle') && css.includes('.ash-log-entry.reply')
-  && css.includes('.ash-log-entry.action'), 'style.css: shadow log side drawer styles');
+  && app.includes('Reply · streaming') && app.includes('Completed in ')
+  && app.includes('body.prepend(entry)') && app.includes('ASH_LOG_TTL_MS = 10000')
+  && app.includes('entry.remove()') && app.includes('ASH_LOG_TTL_MS'),
+  'app.js: Ash log shows transcript, context, live stream deltas, actions, timing and 10s expiry, newest first');
+assert.ok(css.includes('.ash-log {') && css.includes('background: transparent') && css.includes('.ash-log-toggle')
+  && css.includes('.ash-log-entry.reply') && css.includes('.ash-log-entry.action') && css.includes('pointer-events: none'),
+  'style.css: transparent non-invasive shadow log styles');
 console.log('check.mjs ash OK');
 console.log('check.mjs dark-mode OK');
 
