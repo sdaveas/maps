@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// maps-mcp -- stdio MCP server exposing the maps stack to Ash (OpenCode).
-// No npm deps: line-delimited JSON-RPC 2.0, one message per line.
+// maps-mcp -- MCP server exposing the maps stack to Ash (OpenClaw / OpenCode).
+// No npm deps. Default transport: stdio, line-delimited JSON-RPC 2.0.
+// With --http: streamable-HTTP MCP at POST /mcp (stateless JSON responses).
 //
 // Tools return compact JSON in one text content block. Mutating/UI tools add
 // `ash_action` which Ash forwards to the calling app (maps PWA).
@@ -8,7 +9,9 @@
 // Env: MAPS_NOMINATIM_URL, MAPS_VALHALLA_URL, MAPS_LOOKUP_URL (loopback
 // defaults; override in tests).
 import readline from "node:readline";
+import http from "node:http";
 import fs from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 export const APP_ID = "maps.br3.space";
@@ -20,6 +23,9 @@ export function configFromEnv(env = process.env) {
     nominatim: (env.MAPS_NOMINATIM_URL || "http://127.0.0.1:8081").replace(/\/+$/, ""),
     valhalla: (env.MAPS_VALHALLA_URL || "http://127.0.0.1:8002").replace(/\/+$/, ""),
     lookup: (env.MAPS_LOOKUP_URL || "http://127.0.0.1:8083").replace(/\/+$/, ""),
+    httpHost: env.MAPS_MCP_HTTP_HOST || "127.0.0.1",
+    httpPort: Number(env.MAPS_MCP_HTTP_PORT || 8098),
+    token: env.MAPS_MCP_TOKEN || "",
   };
 }
 
@@ -408,9 +414,67 @@ export function startStdio(cfg = configFromEnv()) {
   });
 }
 
+export function createHttpServer(cfg = configFromEnv()) {
+  const expected = cfg.token ? Buffer.from("Bearer " + cfg.token) : null;
+  const authorized = (req) => {
+    if (!expected) return true;
+    const got = Buffer.from(String(req.headers.authorization || ""));
+    return got.length === expected.length && timingSafeEqual(got, expected);
+  };
+  const sendJson = (res, status, obj) => {
+    const body = JSON.stringify(obj);
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(body) });
+    res.end(body);
+  };
+  return http.createServer((req, res) => {
+    const u = new URL(req.url, "http://mcp.local");
+    if (u.pathname === "/health" && req.method === "GET") return sendJson(res, 200, { ok: true });
+    if (u.pathname !== "/mcp") return sendJson(res, 404, { error: "not found" });
+    if (!authorized(req)) return sendJson(res, 401, { error: "unauthorized" });
+    if (req.method !== "POST") { res.setHeader("Allow", "POST"); return sendJson(res, 405, { error: "method not allowed" }); }
+    let size = 0, done = false;
+    const chunks = [];
+    req.on("data", (c) => {
+      if (done) return;
+      size += c.length;
+      if (size > 256 * 1024) { done = true; sendJson(res, 413, { error: "body too large" }); req.resume(); return; }
+      chunks.push(c);
+    });
+    req.on("end", async () => {
+      if (done) return;
+      let msg;
+      try { msg = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return sendJson(res, 400, { error: "invalid JSON" }); }
+      const batch = Array.isArray(msg) ? msg : [msg];
+      const out = [];
+      for (const m of batch) {
+        const r = await handleRpc(m, cfg);
+        if (r) out.push(r);
+      }
+      if (!out.length) { res.writeHead(202); return res.end(); }
+      return sendJson(res, 200, Array.isArray(msg) ? out : out[0]);
+    });
+    req.on("error", () => { if (!done) { done = true; res.destroy(); } });
+  });
+}
+
+export function startHttp(cfg = configFromEnv()) {
+  const server = createHttpServer(cfg);
+  return new Promise((resolve) => server.listen(cfg.httpPort, cfg.httpHost, () => resolve({ server, port: server.address().port })));
+}
+
 // Symlinked entrypoints (/etc/ash/maps-mcp.mjs -> /nix/store/...) resolve via realpath.
 const isMain = (() => {
   if (!process.argv[1]) return false;
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; }
 })();
-if (isMain) startStdio();
+if (isMain) {
+  if (process.argv.includes("--http")) {
+    const cfg = configFromEnv();
+    startHttp(cfg).then(({ port }) => console.log(`maps-mcp http listening on ${cfg.httpHost}:${port}`)).catch((e) => {
+      console.error(`maps-mcp http failed: ${e.message}`);
+      process.exit(1);
+    });
+  } else {
+    startStdio();
+  }
+}

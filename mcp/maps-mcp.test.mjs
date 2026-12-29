@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import http from "node:http";
-import { handleRpc, configFromEnv, normalizeNominatim, normalizeReverse, haversineMeters, inCoverage } from "./maps-mcp.mjs";
+import { handleRpc, configFromEnv, normalizeNominatim, normalizeReverse, haversineMeters, inCoverage, createHttpServer } from "./maps-mcp.mjs";
 
 // Stub Nominatim/Valhalla/lookup on ephemeral ports.
 const state = {
@@ -251,6 +251,60 @@ const call = async (name, args) => {
   const err = await call("route_summary", { lat: 37.98, lon: 23.72, from_lat: 37.97, from_lon: 23.71 });
   assert.equal(err.isError, true);
   assert.match(err.payload.error, /no route/);
+}
+
+// --- streamable-HTTP transport ---
+{
+  const httpCfg = { ...cfg, token: "secret-token" };
+  const srv = createHttpServer(httpCfg);
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const hbase = `http://127.0.0.1:${srv.address().port}`;
+  const rpc = (body, headers = {}) => fetch(hbase + "/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: "Bearer secret-token", ...headers },
+    body: JSON.stringify(body),
+  });
+  const health = await fetch(hbase + "/health");
+  assert.equal(health.status, 200);
+
+  const noAuth = await fetch(hbase + "/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(noAuth.status, 401);
+  const wrongAuth = await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, { Authorization: "Bearer nope" });
+  assert.equal(wrongAuth.status, 401);
+
+  const init = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } });
+  assert.equal(init.status, 200);
+  assert.match(init.headers.get("content-type"), /application\/json/);
+  const initBody = await init.json();
+  assert.equal(initBody.result.protocolVersion, "2025-03-26");
+  assert.equal(initBody.result.serverInfo.name, "maps");
+
+  const note = await rpc({ jsonrpc: "2.0", method: "notifications/initialized" });
+  assert.equal(note.status, 202);
+
+  const list = await (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
+  assert.ok(list.result.tools.some((t) => t.name === "reverse_geocode"));
+
+  state.reverse = { display_name: "9 Odos 1, Athens", address: { road: "Odos 1", house_number: "9" } };
+  const callRes = await (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "reverse_geocode", arguments: { lat: 37.98, lon: 23.72 } } })).json();
+  assert.equal(callRes.result.isError, undefined);
+  assert.equal(JSON.parse(callRes.result.content[0].text).street, "Odos 1");
+
+  const missing = await (await rpc({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "nope", arguments: {} } })).json();
+  assert.equal(missing.result.isError, true);
+
+  const badJson = await fetch(hbase + "/mcp", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer secret-token" }, body: "{" });
+  assert.equal(badJson.status, 400);
+  const notFound = await fetch(hbase + "/other");
+  assert.equal(notFound.status, 404);
+
+  // default config has empty token => no auth required
+  const openSrv = createHttpServer({ ...cfg, token: "" });
+  await new Promise((r) => openSrv.listen(0, "127.0.0.1", r));
+  const openRes = await fetch(`http://127.0.0.1:${openSrv.address().port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) });
+  assert.equal(openRes.status, 200);
+  assert.deepEqual((await openRes.json()).result, {});
+  srv.close(); openSrv.close();
 }
 
 server.close();
