@@ -2212,7 +2212,9 @@ function ashVoiceLang() {
 }
 function ashSetVoiceLang(v) { try { localStorage.setItem(VOICE_LANG_KEY, v); } catch { /* session-only */ } }
 function ashContext() {
-  const loc = start || nav.lastFix || (map ? { lat: map.getCenter().lat, lon: map.getCenter().lng } : null);
+  // Only send real user coordinates; map center is just the last viewport and
+  // would override Ash's Home Assistant location fallback.
+  const loc = start || nav.lastFix;
   return {
     ...(loc ? { lat: Number(Number(loc.lat).toFixed(6)), lon: Number(Number(loc.lon).toFixed(6)) } : {}),
     mode,
