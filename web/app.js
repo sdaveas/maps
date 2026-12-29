@@ -2445,13 +2445,25 @@ function ashLogAction(action) {
   if (action?.type === 'set_mode') return `set_mode -> ${action.mode || ''}`;
   try { return JSON.stringify(action); } catch { return String(action?.type || 'action'); }
 }
+function ashVoiceButtons() {
+  return [els.ashVoiceBtn, els.navAshVoiceBtn].filter(Boolean);
+}
+function setAshVoicePressed(pressed) {
+  for (const btn of ashVoiceButtons()) btn.setAttribute('aria-pressed', String(!!pressed));
+}
+function setAshVoiceBusy(busy) {
+  for (const btn of ashVoiceButtons()) {
+    btn.disabled = !!busy;
+    if (busy) btn.setAttribute('aria-busy', 'true');
+    else btn.removeAttribute('aria-busy');
+  }
+}
 async function askAsh(text, { source = 'text' } = {}) {
   if (ashBusy || !text || !String(text).trim()) return;
   const token = ashToken();
   if (!token) return;
-  const btn = els.ashVoiceBtn;
   ashBusy = true;
-  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+  setAshVoiceBusy(true);
   closeResults();
   setSearchStatus('Asking Ash…');
   const started = Date.now();
@@ -2546,75 +2558,77 @@ async function askAsh(text, { source = 'text' } = {}) {
     showError('Could not reach Ash.');
   } finally {
     ashBusy = false;
-    if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    setAshVoiceBusy(false);
     for (const arm of ashLogPendingExpiry.splice(0)) arm();
     if (!els.ashLogBody?.children.length) ashLogOpen(false);
   }
 }
 function initAshVoice() {
-  const btn = els.ashVoiceBtn;
-  if (!btn) return;
+  const buttons = ashVoiceButtons();
+  if (!buttons.length) return;
   const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Ctor) { btn.hidden = true; return; }
-  btn.hidden = false;
+  if (!Ctor) { for (const btn of buttons) btn.hidden = true; return; }
+  for (const btn of buttons) btn.hidden = false;
   let pressTimer = null, longPressed = false;
   const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
-  btn.addEventListener('pointerdown', (e) => {
-    if (e.button !== undefined && e.button !== 0) return;
-    longPressed = false;
-    clearTimeout(pressTimer);
-    pressTimer = setTimeout(() => {
-      longPressed = true;
-      const next = ashVoiceLang() === 'el-GR' ? 'en-US' : 'el-GR';
-      ashSetVoiceLang(next);
-      setSearchStatus(next === 'el-GR' ? 'Voice language: Greek' : 'Voice language: English');
-      setTimeout(() => { if (!ashRecognition && !ashBusy) setSearchStatus(''); }, 1500);
-    }, 600);
-  });
-  btn.addEventListener('pointerup', cancelPress);
-  btn.addEventListener('pointerleave', cancelPress);
-  btn.addEventListener('pointercancel', cancelPress);
-  btn.addEventListener('click', () => {
-    if (longPressed) { longPressed = false; return; }
-    if (ashBusy) return;
-    if (ashRecognition) { try { ashRecognition.stop(); } catch { /* already stopped */ } return; }
-    // Unlock audio synchronously inside the tap gesture so the Ash reply can speak.
-    unlockPing();
-    if (!ashToken()) return;
-    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Rec) return;
-    const rec = new Rec();
-    ashRecognition = rec;
-    rec.lang = ashVoiceLang();
-    rec.continuous = false;
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    let transcript = '';
-    btn.setAttribute('aria-pressed', 'true');
-    setSearchStatus('Listening…');
-    rec.onresult = (ev) => {
-      const alt = ev.results?.[0]?.[0];
-      transcript = String(alt?.transcript || '').trim();
-    };
-    rec.onerror = (ev) => {
-      const err = ev?.error;
-      if (err === 'no-speech') setSearchStatus('No speech heard.');
-      else if (err === 'not-allowed' || err === 'service-not-allowed') { setSearchStatus(''); showError('Microphone permission denied.'); }
-      else if (err !== 'aborted') { setSearchStatus(''); showError('Voice input failed. Try again.'); }
-    };
-    rec.onend = () => {
-      if (ashRecognition === rec) ashRecognition = null;
-      btn.setAttribute('aria-pressed', 'false');
-      if (transcript) void askAsh(transcript, { source: 'voice' });
-      else if (els.searchStatus.textContent === 'Listening…') setSearchStatus('');
-    };
-    try { rec.start(); } catch {
-      ashRecognition = null;
-      btn.setAttribute('aria-pressed', 'false');
-      setSearchStatus('');
-      showError('Could not start voice input.');
-    }
-  });
+  for (const btn of buttons) {
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      longPressed = false;
+      clearTimeout(pressTimer);
+      pressTimer = setTimeout(() => {
+        longPressed = true;
+        const next = ashVoiceLang() === 'el-GR' ? 'en-US' : 'el-GR';
+        ashSetVoiceLang(next);
+        setSearchStatus(next === 'el-GR' ? 'Voice language: Greek' : 'Voice language: English');
+        setTimeout(() => { if (!ashRecognition && !ashBusy) setSearchStatus(''); }, 1500);
+      }, 600);
+    });
+    btn.addEventListener('pointerup', cancelPress);
+    btn.addEventListener('pointerleave', cancelPress);
+    btn.addEventListener('pointercancel', cancelPress);
+    btn.addEventListener('click', () => {
+      if (longPressed) { longPressed = false; return; }
+      if (ashBusy) return;
+      if (ashRecognition) { try { ashRecognition.stop(); } catch { /* already stopped */ } return; }
+      // Unlock audio synchronously inside the tap gesture so the Ash reply can speak.
+      unlockPing();
+      if (!ashToken()) return;
+      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Rec) return;
+      const rec = new Rec();
+      ashRecognition = rec;
+      rec.lang = ashVoiceLang();
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      let transcript = '';
+      setAshVoicePressed(true);
+      setSearchStatus('Listening…');
+      rec.onresult = (ev) => {
+        const alt = ev.results?.[0]?.[0];
+        transcript = String(alt?.transcript || '').trim();
+      };
+      rec.onerror = (ev) => {
+        const err = ev?.error;
+        if (err === 'no-speech') setSearchStatus('No speech heard.');
+        else if (err === 'not-allowed' || err === 'service-not-allowed') { setSearchStatus(''); showError('Microphone permission denied.'); }
+        else if (err !== 'aborted') { setSearchStatus(''); showError('Voice input failed. Try again.'); }
+      };
+      rec.onend = () => {
+        if (ashRecognition === rec) ashRecognition = null;
+        setAshVoicePressed(false);
+        if (transcript) void askAsh(transcript, { source: 'voice' });
+        else if (els.searchStatus.textContent === 'Listening…') setSearchStatus('');
+      };
+      try { rec.start(); } catch {
+        ashRecognition = null;
+        setAshVoicePressed(false);
+        setSearchStatus('');
+        showError('Could not start voice input.');
+      }
+    });
+  }
 }
 
 // ---------- session persistence (survive reload in the same tab) ----------
@@ -2698,7 +2712,7 @@ async function loadStyle(tile, theme = currentTheme) {
 }
 async function init() {
   for (const id of ['search-input','search-results','search-status','start-label','dest-label',
-    'start-search-btn','dest-search-btn','swap-endpoints','fav-toggle','ash-voice-btn','open-planner-btn','planner-close',
+    'start-search-btn','dest-search-btn','swap-endpoints','fav-toggle','ash-voice-btn','nav-ash-voice-btn','open-planner-btn','planner-close',
     'place-card','place-name','place-address','place-meta','place-close','place-navigate-btn','place-call','place-website','place-google',
     'place-lookup-btn','place-resources','place-res-call','place-res-website','place-res-reviews','place-res-wiki','place-lookup-status',
     'place-details-dialog','place-details-title','place-details-text','place-details-link',

@@ -52,11 +52,18 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v50-'), 'sw.js: cache version bumped to v50');
+assert.ok(sw.includes('maps-shell-v51-'), 'sw.js: cache version bumped to v51');
 assert.ok(sw.includes("url.pathname.startsWith('/ash/')"), 'sw.js: never caches /ash/');
 assert.ok(html.includes('id="ash-voice-btn"') && html.includes('aria-pressed="false"') && html.includes('aria-label="Ask Ash"'),
   'index.html: Ask Ash mic button');
+assert.ok(html.includes('id="nav-ash-voice-btn"') && html.includes('class="nav-assistant-btn"'),
+  'index.html: Ask Ash button in navigation HUD');
 assert.ok(css.includes('.mic-btn') && css.includes('.mic-btn[aria-pressed="true"]'), 'style.css: mic button styles');
+assert.ok(css.includes('.nav-assistant-btn') && css.includes('.nav-assistant-btn[aria-pressed="true"]')
+  && css.includes('pointer-events: auto'), 'style.css: navigation assistant button styles');
+assert.ok(app.includes('function ashVoiceButtons()') && app.includes('els.navAshVoiceBtn')
+  && app.includes('for (const btn of buttons) btn.hidden = false')
+  && app.includes('function setAshVoiceBusy'), 'app.js: both Ask Ash mic buttons are wired and stay in sync');
 assert.ok(app.includes("fetch('/ash/command'") && app.includes("appId: ASH_APP_ID") && app.includes("stream: true")
   && app.includes('function speakAssistant') && app.includes('function applyAshActions')
   && app.includes('function ashShowPlaces') && app.includes('function ashNavigate') && app.includes('function ashSetMode')
