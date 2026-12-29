@@ -2373,7 +2373,62 @@ function applyAshActions(actions) {
     else if (action.type === 'navigate') ashNavigate(action);
   }
 }
-async function askAsh(text) {
+function ashLogOpen(open) {
+  const panel = els.ashLog;
+  if (!panel) return;
+  panel.hidden = !open;
+  els.ashLogToggle?.setAttribute('aria-expanded', String(!!open));
+  if (open && els.ashLogBody) els.ashLogBody.scrollTop = els.ashLogBody.scrollHeight;
+}
+function ashLogClock() {
+  try { return new Date().toLocaleTimeString([], { hour12: false }); } catch { return ''; }
+}
+function ashLogAdd(kind, label, text = '') {
+  const body = els.ashLogBody;
+  if (!body) return { update() {} };
+  els.ashLogEmpty?.setAttribute('hidden', '');
+  const entry = document.createElement('div');
+  entry.className = `ash-log-entry ${kind}`;
+  const meta = document.createElement('div');
+  meta.className = 'ash-log-meta';
+  meta.textContent = `${ashLogClock()} · ${label}`;
+  const value = document.createElement('div');
+  value.className = 'ash-log-text';
+  value.textContent = text;
+  entry.append(meta, value);
+  body.appendChild(entry);
+  body.scrollTop = body.scrollHeight;
+  return {
+    update(nextText, nextLabel = label) {
+      if (nextText !== undefined) value.textContent = nextText;
+      meta.textContent = `${ashLogClock()} · ${nextLabel}`;
+      body.scrollTop = body.scrollHeight;
+    },
+  };
+}
+function ashLogContext(ctx) {
+  const parts = [];
+  if (Number.isFinite(ctx?.lat) && Number.isFinite(ctx?.lon)) parts.push(`location ${ctx.lat}, ${ctx.lon}`);
+  else parts.push('location: none');
+  if (ctx?.mode) parts.push(`mode ${ctx.mode}`);
+  const aliases = Object.keys(ctx?.aliases || {});
+  if (aliases.length) parts.push(`aliases: ${aliases.join(', ')}`);
+  return parts.join(' · ');
+}
+function ashLogAction(action) {
+  if (action?.type === 'navigate') {
+    const d = action.destination || {};
+    const name = d.label || d.name || (d.lat != null ? `${d.lat}, ${d.lon}` : 'destination');
+    return `navigate -> ${name}${action.mode ? ` (${action.mode})` : ''}`;
+  }
+  if (action?.type === 'show_places') {
+    const names = (action.places || []).map((p) => p?.name || p?.label).filter(Boolean).slice(0, 6);
+    return `show_places (${(action.places || []).length})${names.length ? ': ' + names.join(', ') : ''}`;
+  }
+  if (action?.type === 'set_mode') return `set_mode -> ${action.mode || ''}`;
+  try { return JSON.stringify(action); } catch { return String(action?.type || 'action'); }
+}
+async function askAsh(text, { source = 'text' } = {}) {
   if (ashBusy || !text || !String(text).trim()) return;
   const token = ashToken();
   if (!token) return;
@@ -2382,6 +2437,13 @@ async function askAsh(text) {
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
   closeResults();
   setSearchStatus('Asking Ash…');
+  const started = Date.now();
+  const elapsedSec = () => ((Date.now() - started) / 1000).toFixed(1);
+  ashLogOpen(true);
+  ashLogAdd('you', source === 'voice' ? 'You · voice transcript' : 'You', String(text));
+  const ctx = ashContext();
+  ashLogAdd('context', 'Context sent', ashLogContext(ctx));
+  const statusLog = ashLogAdd('status', 'Request', 'Sending to Ash…');
   try {
     const res = await fetch('/ash/command', {
       method: 'POST',
@@ -2389,12 +2451,14 @@ async function askAsh(text) {
       body: JSON.stringify({
         appId: ASH_APP_ID, sessionId: ashSessionId(),
         input: { type: 'text', text: String(text) },
-        context: ashContext(), output: ['text', 'audio'], stream: true,
+        context: ctx, output: ['text', 'audio'], stream: true,
       }),
     });
     if (res.status === 401) {
       try { localStorage.removeItem(ASH_TOKEN_KEY); } catch { /* storage blocked */ }
       setSearchStatus('');
+      statusLog.update(`Rejected after ${elapsedSec()}s`, 'Error');
+      ashLogAdd('error', 'Error', 'Ash token rejected. Try again to enter it.');
       showError('Ash token rejected. Try again to enter it.');
       return;
     }
@@ -2402,19 +2466,28 @@ async function askAsh(text) {
       let msg = `HTTP ${res.status}`;
       try { const j = await res.json(); if (j?.error) msg = j.error; } catch { /* not JSON */ }
       setSearchStatus('');
+      statusLog.update(`Failed after ${elapsedSec()}s`, 'Error');
+      ashLogAdd('error', 'Error', `Ash: ${msg}`);
       showError(`Ash: ${msg}`);
       return;
     }
+    statusLog.update('Accepted', 'Status');
     const reader = res.body.getReader();
     const dec = new TextDecoder();
-    let buf = '', final = null, failure = null;
+    let buf = '', final = null, failure = null, replyLog = null, replyText = '';
     const handleLine = (line) => {
       if (!line.trim()) return;
       let msg;
       try { msg = JSON.parse(line); } catch { return; }
-      if (msg.type === 'status') setSearchStatus(msg.text || '');
+      if (msg.type === 'status') { setSearchStatus(msg.text || ''); statusLog.update(msg.text || 'Thinking…', 'Status'); }
+      else if (msg.type === 'delta') {
+        if (!msg.text) return;
+        replyText += msg.text;
+        if (!replyLog) replyLog = ashLogAdd('reply', 'Reply · streaming', replyText);
+        else replyLog.update(replyText, 'Reply · streaming');
+      }
       else if (msg.type === 'result') final = msg;
-      else if (msg.type === 'error') failure = msg.message || 'failed';
+      else if (msg.type === 'error') { failure = msg.message || 'failed'; ashLogAdd('error', 'Error', failure); }
     };
     for (;;) {
       const { value, done } = await reader.read();
@@ -2425,13 +2498,34 @@ async function askAsh(text) {
     }
     buf += dec.decode();
     if (buf) handleLine(buf);
-    if (failure) { setSearchStatus(''); showError(`Ash: ${failure}`); return; }
-    if (!final) { setSearchStatus(''); showError('Ash: no reply.'); return; }
+    if (failure) {
+      setSearchStatus('');
+      statusLog.update(`Failed after ${elapsedSec()}s`, 'Error');
+      showError(`Ash: ${failure}`);
+      return;
+    }
+    if (!final) {
+      setSearchStatus('');
+      statusLog.update(`Failed after ${elapsedSec()}s`, 'Error');
+      ashLogAdd('error', 'Error', 'Ash: no reply.');
+      showError('Ash: no reply.');
+      return;
+    }
     setSearchStatus('');
+    statusLog.update(`Completed in ${elapsedSec()}s`, 'Done');
+    if (final.text) {
+      if (replyLog) replyLog.update(final.text, 'Reply');
+      else ashLogAdd('reply', 'Reply', final.text);
+    }
+    const actions = Array.isArray(final.actions) ? final.actions : [];
+    if (actions.length) for (const action of actions) ashLogAdd('action', 'Action', ashLogAction(action));
+    else ashLogAdd('action', 'Actions', 'none');
     if (final.text) speakAssistant(final.text);
     applyAshActions(final.actions);
   } catch {
     setSearchStatus('');
+    statusLog.update(`Failed after ${elapsedSec()}s`, 'Error');
+    ashLogAdd('error', 'Error', 'Could not reach Ash.');
     showError('Could not reach Ash.');
   } finally {
     ashBusy = false;
@@ -2492,7 +2586,7 @@ function initAshVoice() {
     rec.onend = () => {
       if (ashRecognition === rec) ashRecognition = null;
       btn.setAttribute('aria-pressed', 'false');
-      if (transcript) void askAsh(transcript);
+      if (transcript) void askAsh(transcript, { source: 'voice' });
       else if (els.searchStatus.textContent === 'Listening…') setSearchStatus('');
     };
     try { rec.start(); } catch {
@@ -2525,7 +2619,8 @@ async function init() {
     'panel','topbar','sheet-toggle','sheet-body','sheet-handle-text','map-hint',
     'nav-turn-card','nav-turn-icon','nav-turn-dist','nav-eta','nav-speed','nav-speed-val','nav-bottom-row',
     'nav-side','nav-action-row','nav-audio-btn','nav-audio-label','nav-walk-btn','nav-recenter-btn','traffic-toggle','attrib-dialog',
-    'attrib-close','tomtom-year','walk-confirm-dialog','walk-confirm-yes','walk-confirm-no']) {
+    'attrib-close','tomtom-year','walk-confirm-dialog','walk-confirm-yes','walk-confirm-no',
+    'ash-log-toggle','ash-log','ash-log-close','ash-log-body','ash-log-empty']) {
     els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = $(id);
   }
   els.searchInput = $('search-input');
@@ -2543,6 +2638,11 @@ async function init() {
   els.trafficToggle.addEventListener('click', () => setTraffic(!trafficOn, { persist: true }));
   els.attribDialog?.addEventListener('click', (e) => {
     if (e.target === els.attribDialog) els.attribDialog.close();
+  });
+  els.ashLogToggle?.addEventListener('click', () => ashLogOpen(!!els.ashLog?.hidden));
+  els.ashLogClose?.addEventListener('click', () => ashLogOpen(false));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && els.ashLog && !els.ashLog.hidden) ashLogOpen(false);
   });
   const colorSchemeMq = window.matchMedia?.('(prefers-color-scheme: dark)');
   const onSystemTheme = (e) => {

@@ -76,6 +76,16 @@
   </button>
 </div>
 
+<button id="ash-log-toggle" class="ash-log-toggle" type="button" aria-label="Show Ash log" aria-expanded="false" aria-controls="ash-log" title="Ash log">Log</button>
+<aside id="ash-log" class="ash-log" aria-label="Ash log" hidden>
+  <div class="ash-log-head">
+    <h2>Ash log</h2>
+    <button id="ash-log-close" type="button" class="ash-log-close" aria-label="Close Ash log">✕</button>
+  </div>
+  <div id="ash-log-body" class="ash-log-body" role="log" aria-live="polite"></div>
+  <p id="ash-log-empty" class="ash-log-empty">Ask Ash to see your transcript, request context, live reply and actions here.</p>
+</aside>
+
 <section id="place-card" class="place-card" aria-label="Place details" hidden>
   <div class="place-card-head">
     <div class="place-card-text">

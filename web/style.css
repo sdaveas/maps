@@ -97,6 +97,45 @@ button, input { font: inherit; }
 .mic-btn:disabled { opacity: .55; cursor: default; }
 .mic-btn svg { display: block; }
 .mic-btn[hidden] { display: none; }
+/* Shadow log: fixed right-edge drawer showing the Ash transcript, context, stream and actions. */
+.ash-log-toggle {
+  position: fixed; z-index: 18; right: 0; top: 44%; transform: translateY(-50%);
+  width: 30px; min-height: 64px; padding: 10px 5px; border: 1px solid rgba(255,255,255,.16); border-right: 0;
+  border-radius: 12px 0 0 12px; background: rgba(13,19,28,.88); color: #dbe6f4;
+  font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: .12em; text-transform: uppercase; writing-mode: vertical-rl; cursor: pointer;
+  box-shadow: -4px 0 18px rgba(0,0,0,.28);
+}
+.ash-log-toggle:hover, .ash-log-toggle[aria-expanded="true"] { background: #0d141f; color: #fff; }
+.ash-log {
+  position: fixed; z-index: 36; top: 0; right: 0; bottom: 0; width: min(370px, 92vw);
+  display: flex; flex-direction: column; gap: 8px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  background: rgba(13,19,28,.97); color: #dbe6f4; border-left: 1px solid rgba(255,255,255,.16);
+  box-shadow: -16px 0 46px rgba(0,0,0,.42);
+}
+.ash-log[hidden] { display: none; }
+.ash-log-head { display: flex; align-items: center; gap: 8px; flex: none; padding: 0 2px 4px; border-bottom: 1px solid rgba(255,255,255,.12); }
+.ash-log-head h2 { margin: 0; flex: 1; font: 700 13px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; color: #fff; }
+.ash-log-close { flex: none; width: 36px; height: 36px; border: 0; border-radius: 9px; background: transparent; color: #9fb2c8; font-size: 16px; cursor: pointer; }
+.ash-log-close:hover { background: rgba(255,255,255,.1); color: #fff; }
+.ash-log-body { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 2px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ash-log-body:empty { display: none; }
+.ash-log-empty { margin: 6px 4px; color: #8fa3bd; font-size: 12.5px; line-height: 1.5; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ash-log-entry { margin: 0 0 11px; padding: 2px 0 2px 9px; border-left: 2px solid #3d4b60; }
+.ash-log-entry.you { border-left-color: #5eead4; }
+.ash-log-entry.context { border-left-color: #64748b; }
+.ash-log-entry.status { border-left-color: #fbbf24; }
+.ash-log-entry.reply { border-left-color: #93c5fd; }
+.ash-log-entry.action { border-left-color: #f59e0b; }
+.ash-log-entry.error { border-left-color: #fb7185; }
+.ash-log-meta { color: #8ea3bd; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; line-height: 1.35; }
+.ash-log-text { margin-top: 3px; color: #e2ecf8; font-size: 12.5px; line-height: 1.48; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ash-log-entry.context .ash-log-text { color: #b6c7da; }
+.ash-log-entry.status .ash-log-text { color: #f3d08a; }
+.ash-log-entry.error .ash-log-text { color: #fecdd3; }
+body.navigating .ash-log-toggle, body.arrived .ash-log-toggle,
+body.navigating .ash-log, body.arrived .ash-log { display: none; }
 .search-results {
   position: absolute; z-index: 30; top: calc(100% + 8px); left: 0; right: 0;
   background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
