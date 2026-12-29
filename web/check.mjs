@@ -110,6 +110,10 @@ assert.ok(!app.includes('trafficAttrib') && !html.includes('traffic-attrib') && 
   'maps-web: no floating traffic attribution pill');
 assert.ok(sw.includes("url.pathname.startsWith('/traffic/')"), 'sw.js: never intercepts /traffic/');
 assert.ok(sw.includes("url.pathname.startsWith('/lookup/')"), 'sw.js: never intercepts /lookup/');
+assert.ok(app.includes('ROUTE_DASH') && app.includes('bicycle: [2, 2]') && app.includes('pedestrian: [0, 2]')
+  && app.includes('function applyRouteLineStyle') && app.includes("'line-dasharray'")
+  && app.includes('applyRouteLineStyle(route?.costing'),
+  'app.js: route line differs by mode (solid car, dashed bike, dotted walk)');
 for (const rule of ['.traffic-toggle', 'min-height: 52px', '.traffic-toggle[aria-pressed="true"]',
   '.maplibregl-ctrl.maplibregl-ctrl-attrib', 'min-height: 28px', '.attrib-dialog']) {
   assert.ok(css.includes(rule), `style.css: traffic rule ${rule}`);

@@ -38,6 +38,14 @@ const ROUTE_COLORS = {
   light: { casing: '#ffffff', line: '#0b57d0' },
   dark: { casing: '#0b1220', line: '#7ab3ff' },
 };
+// Dash patterns are scaled by line width in MapLibre, so each layer's pattern
+// is normalized to the route line width to keep casing/traffic aligned.
+const ROUTE_LINE_WIDTH = 8;
+const ROUTE_DASH = {
+  auto: null, // solid
+  bicycle: [2, 2], // dashed
+  pedestrian: [0, 2], // dotted (round caps)
+};
 let currentTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 let themeStyleSeq = 0;
 function storedTheme() {
@@ -806,8 +814,20 @@ function setDest(p) {
   refreshEndpointUI();
 }
 function emptyRouteGeoJSON() { return { type: 'FeatureCollection', features: [] }; }
+function routeDashArray(costing, width = ROUTE_LINE_WIDTH) {
+  const dash = ROUTE_DASH[costing];
+  if (!dash) return null;
+  return dash.map((v) => Number((v * ROUTE_LINE_WIDTH / width).toFixed(3)));
+}
+function applyRouteLineStyle(costing) {
+  if (!map || !map.getStyle()) return;
+  for (const [id, width] of [['route-casing', 12], ['route-line', ROUTE_LINE_WIDTH], ['route-traffic-line', 3.5]]) {
+    if (map.getLayer(id)) map.setPaintProperty(id, 'line-dasharray', routeDashArray(costing, width));
+  }
+}
 function drawRoute() {
   if (!map || !map.getSource('route')) return;
+  applyRouteLineStyle(route?.costing || 'auto');
   if (!route) {
     map.getSource('route').setData(emptyRouteGeoJSON());
     clearRouteTraffic();
