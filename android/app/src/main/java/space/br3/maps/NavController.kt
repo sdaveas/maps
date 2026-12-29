@@ -435,10 +435,12 @@ class NavController(
             arrive(fix.lat, fix.lon)
             return
         }
+        val rb = routeBearing(proj.seg)
+        val h = NavCore.navHeadingFor(fix.heading, fix.speed, fix.accuracy, rb, heading) ?: rb
         if (!detached) {
-            val rb = routeBearing(proj.seg)
-            val h = NavCore.navHeadingFor(fix.heading, fix.speed, fix.accuracy, rb, heading) ?: rb
             followPose(fix.lat, fix.lon, h, applyZoom = false)
+        } else {
+            heading = h
         }
         offRouteCount = NavCore.updateOffRouteCount(offRouteCount, fix.accuracy, proj.dist)
         refreshHud()
@@ -488,6 +490,8 @@ class NavController(
         active = false
         arrived = true
         preview = false
+        requestSeq++
+        routeInFlight = false
         autoDrive = false
         autoDriveRunnable?.let { mainHandler.removeCallbacks(it) }
         autoDriveRunnable = null

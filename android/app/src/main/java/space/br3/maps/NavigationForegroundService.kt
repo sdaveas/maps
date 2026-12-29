@@ -110,7 +110,7 @@ class NavigationForegroundService : Service() {
         if (locationListener != null) return
         val lm = getSystemService(LocationManager::class.java)
         val provider = when {
-            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            LocationHub.hasFine(this) && lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
             lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
             else -> null
         } ?: return
