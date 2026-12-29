@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v49-'), 'sw.js: cache version bumped to v49');
+assert.ok(sw.includes('maps-shell-v50-'), 'sw.js: cache version bumped to v50');
 assert.ok(sw.includes("url.pathname.startsWith('/ash/')"), 'sw.js: never caches /ash/');
 assert.ok(html.includes('id="ash-voice-btn"') && html.includes('aria-pressed="false"') && html.includes('aria-label="Ask Ash"'),
   'index.html: Ask Ash mic button');
@@ -75,8 +75,16 @@ assert.ok(app.includes('function ashLogAdd') && app.includes('function ashLogOpe
   && app.includes("askAsh(transcript, { source: 'voice' })") && app.includes("ashLogOpen(true)")
   && app.includes('Reply · streaming') && app.includes('Completed in ')
   && app.includes('body.prepend(entry)') && app.includes('ASH_LOG_TTL_MS = 10000')
-  && app.includes('entry.remove()') && app.includes('ASH_LOG_TTL_MS'),
-  'app.js: Ash log shows transcript, context, live stream deltas, actions, timing and 10s expiry, newest first');
+  && app.includes('entry.remove()') && app.includes('ASH_LOG_TTL_MS')
+  && app.includes('ashLogPendingExpiry') && app.includes('for (const arm of ashLogPendingExpiry.splice(0)) arm()'),
+  'app.js: Ash log shows transcript, context, live stream deltas, actions, timing and post-reply 10s expiry, newest first');
+assert.ok(app.includes("const SESSION_KEY = 'maps-session'") && app.includes('function saveSession()')
+  && app.includes('function restoreSession()') && app.includes("sessionStorage.setItem(SESSION_KEY")
+  && app.includes("window.addEventListener('pagehide', saveSession)")
+  && app.includes("document.visibilityState === 'hidden'") && app.includes('const restoredSession = restoreSession()')
+  && app.includes('if (restoredSession?.nav && route)') && app.includes('if (restoredSession?.reroute) requestRoute()')
+  && app.includes('Number.isFinite(opts.currentDist)') && app.includes('searchOpen:'),
+  'app.js: reload restores start/dest/mode/route/nav/search/panel state from sessionStorage');
 assert.ok(css.includes('.ash-log {') && css.includes('background: transparent') && css.includes('.ash-log-toggle')
   && css.includes('.ash-log-entry.reply') && css.includes('.ash-log-entry.action') && css.includes('pointer-events: none'),
   'style.css: transparent non-invasive shadow log styles');

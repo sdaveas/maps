@@ -16,6 +16,7 @@ let searchTimer = null, searchHadResults = false;
 let placeCardPlace = null;
 let placeLookup = null;
 let lookupSeq = 0, lookupCtrl = null;
+const SESSION_KEY = 'maps-session';
 const RECENT_KEY = 'maps-recent-searches';
 const FAVOURITES_KEY = 'maps-favourites';
 const RECENT_LIMIT = 5;
@@ -2182,14 +2183,18 @@ function stopNavigation(center = null) {
   resetCameraNorthUp(center);
   updateStartNavBtn();
 }
-function startNavigation() {
+function startNavigation(opts = {}) {
   hidePlaceCard();
   if (!route || nav.active || !('geolocation' in navigator)) {
     if (!('geolocation' in navigator)) showError('Geolocation is not supported on this device.');
     return;
   }
   clearError();
-  nav.active = true; nav.currentDist = 0; nav.maneuverIdx = 0;
+  const resume = opts && typeof opts === 'object' && Number.isFinite(opts.currentDist);
+  nav.active = true;
+  nav.currentDist = resume ? Math.max(0, Math.min(opts.currentDist, route.total || 0)) : 0;
+  nav.maneuverIdx = resume && Number.isInteger(opts.maneuverIdx)
+    ? Math.max(0, Math.min(opts.maneuverIdx, Math.max(0, route.maneuvers.length - 1))) : 0;
   nav.spoken.clear(); nav.prefetched.clear(); nav.offRouteCount = 0; nav.lastRerouteAt = 0; nav.rerouting = false;
   setNavDetached(false);
   document.body.classList.remove('arrived');
@@ -2374,6 +2379,7 @@ function applyAshActions(actions) {
   }
 }
 const ASH_LOG_TTL_MS = 10000;
+let ashLogPendingExpiry = [];
 function ashLogOpen(open) {
   const panel = els.ashLog;
   if (!panel) return;
@@ -2399,10 +2405,16 @@ function ashLogAdd(kind, label, text = '') {
   entry.append(meta, value);
   body.prepend(entry);
   body.scrollTop = 0;
-  const expire = setTimeout(() => {
-    entry.remove();
-    if (!body.children.length && !ashBusy) ashLogOpen(false);
-  }, ASH_LOG_TTL_MS);
+  const armExpiry = () => {
+    const expire = setTimeout(() => {
+      entry.remove();
+      if (!body.children.length && !ashBusy) ashLogOpen(false);
+    }, ASH_LOG_TTL_MS);
+    return expire;
+  };
+  let expire = null;
+  if (ashBusy) ashLogPendingExpiry.push(() => { expire = armExpiry(); });
+  else expire = armExpiry();
   return {
     update(nextText, nextLabel = label) {
       if (nextText !== undefined) value.textContent = nextText;
@@ -2535,6 +2547,7 @@ async function askAsh(text, { source = 'text' } = {}) {
   } finally {
     ashBusy = false;
     if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    for (const arm of ashLogPendingExpiry.splice(0)) arm();
     if (!els.ashLogBody?.children.length) ashLogOpen(false);
   }
 }
@@ -2602,6 +2615,76 @@ function initAshVoice() {
       showError('Could not start voice input.');
     }
   });
+}
+
+// ---------- session persistence (survive reload in the same tab) ----------
+function validSessionPoint(p) {
+  return !!p && typeof p === 'object' && Number.isFinite(p.lat) && Number.isFinite(p.lon)
+    && inCoverage(p.lat, p.lon) && typeof p.label === 'string';
+}
+function validSessionRoute(r) {
+  return !!r && typeof r === 'object' && Array.isArray(r.coords) && r.coords.length >= 2
+    && Array.isArray(r.cum) && r.cum.length === r.coords.length
+    && Array.isArray(r.maneuvers) && Number.isFinite(r.total);
+}
+function saveSession() {
+  if (!els.searchInput || !els.panel) return;
+  const center = map ? map.getCenter() : null;
+  const data = {
+    v: 1,
+    start, dest, mode, route,
+    searchTarget,
+    searchText: els.searchInput.value || '',
+    searchOpen: !!(els.searchResults && !els.searchResults.hidden),
+    searching: els.searchStatus?.textContent === 'Searching…',
+    listMode,
+    panelOpen: !els.panel.hidden,
+    sheetOpen: els.panel.classList.contains('sheet-open'),
+    place: placeCardPlace && els.placeCard && !els.placeCard.hidden ? placeCardPlace : null,
+    view: map && center ? {
+      center: [center.lng, center.lat], zoom: map.getZoom(),
+      bearing: map.getBearing(), pitch: map.getPitch(),
+    } : null,
+    nav: nav.active ? { currentDist: nav.currentDist, maneuverIdx: nav.maneuverIdx } : null,
+  };
+  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(data)); } catch { /* storage blocked/full */ }
+}
+function restoreSession() {
+  let s = null;
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (raw) s = JSON.parse(raw);
+  } catch { return null; }
+  if (!s || s.v !== 1) return null;
+  if (['auto', 'bicycle', 'pedestrian'].includes(s.mode)) mode = s.mode;
+  start = validSessionPoint(s.start) ? s.start : null;
+  dest = validSessionPoint(s.dest) ? s.dest : null;
+  route = validSessionRoute(s.route) ? s.route : null;
+  if (!start || !dest) route = null;
+  if (s.searchTarget === 'start' || s.searchTarget === 'dest') searchTarget = s.searchTarget;
+  if (typeof s.searchText === 'string') els.searchInput.value = s.searchText;
+  updateSearchModeUi();
+  applyModeButtons();
+  refreshEndpointUI();
+  if (route) renderRouteSummary();
+  updateStartNavBtn();
+  if (s.panelOpen) setPanelOpen(true);
+  if (s.panelOpen && s.sheetOpen) setSheetOpen(true);
+  if (s.place && validSessionPoint(s.place)) showPlaceCard(s.place);
+  if (s.searchOpen || s.searching) {
+    const q = (els.searchInput.value || '').trim();
+    if (q.length >= 2) runSearch(q);
+    else if (s.listMode === 'favorites') renderFavoritesOnly();
+    else showSuggestions();
+  }
+  const view = s.view && Array.isArray(s.view.center) && s.view.center.length === 2
+    && Number.isFinite(s.view.center[0]) && Number.isFinite(s.view.center[1])
+    && Number.isFinite(s.view.zoom) ? s.view : null;
+  return {
+    nav: route && s.nav && Number.isFinite(s.nav.currentDist) ? s.nav : null,
+    view,
+    reroute: !route && start && dest,
+  };
 }
 
 // ---------- boot ----------
@@ -2719,10 +2802,13 @@ async function init() {
   window.addEventListener('offline', updateOfflineBanner);
   updateOfflineBanner();
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState === 'hidden') { saveSession(); return; }
     checkTileVersion();
     if (nav.active) acquireWakeLock();
   });
+  window.addEventListener('pagehide', saveSession);
+
+  const restoredSession = restoreSession();
 
   // MapLibre 6 (ESM): worker URL before map creation.
   maplibregl.setWorkerUrl(new URL('./vendor/maplibre-gl-worker.mjs', import.meta.url).href);
@@ -2768,6 +2854,15 @@ async function init() {
     if (start && !startMarker) startMarker = makeMarker('start', start).addTo(map);
     if (dest && !destMarker) destMarker = makeMarker('dest', dest).addTo(map);
     if (currentTheme !== styleTheme) switchMapStyle(currentTheme); // toggled during boot fetch
+    if (restoredSession?.nav && route) {
+      startNavigation(restoredSession.nav);
+    } else if (restoredSession?.view) {
+      const v = restoredSession.view;
+      map.jumpTo({ center: v.center, zoom: v.zoom, bearing: v.bearing || 0, pitch: v.pitch || 0 });
+    } else if (route) {
+      fitRoute();
+    }
+    if (restoredSession?.reroute) requestRoute();
   });
   map.on('click', onMapTap);
   for (const ev of ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart']) map.on(ev, onNavUserGesture);
