@@ -145,6 +145,14 @@ button, input { font: inherit; }
   border: 0; border-left: 1px solid var(--surface-div); cursor: pointer;
   background: var(--surface); color: var(--muted);
 }
+.result-alias { color: var(--accent); font-size: 12px; font-weight: 600; }
+.alias-btn {
+  flex: none; width: 48px; min-width: 48px; min-height: 48px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-left: 1px solid var(--surface-div); cursor: pointer;
+  background: var(--surface); color: var(--muted);
+}
+.alias-btn:hover { background: var(--surface-hover); color: var(--ink); }
 .fav-btn:hover { background: var(--surface-hover); color: var(--ink); }
 .fav-btn[aria-pressed="true"] { color: var(--fav); }
 .fav-btn[aria-pressed="true"] svg { fill: currentColor; }

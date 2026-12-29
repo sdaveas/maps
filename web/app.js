@@ -406,6 +406,22 @@ function cleanWebsite(v) {
     return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '';
   } catch { return ''; }
 }
+function aliasFold(v) {
+  return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ς/g, 'σ').trim();
+}
+function normalizeAliases(raw) {
+  const list = Array.isArray(raw) ? raw : String(raw ?? '').split(/[,;|]/);
+  const out = [], seen = new Set();
+  for (const item of list) {
+    const s = String(item || '').trim().replace(/\s+/g, ' ');
+    if (!s) continue;
+    const f = aliasFold(s);
+    if (seen.has(f)) continue;
+    seen.add(f); out.push(s);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
 function normalizePlace(raw, fallbackLabel = '') {
   const lat = Number(raw?.lat ?? raw?.latitude);
   const lon = Number(raw?.lon ?? raw?.longitude ?? raw?.lng);
@@ -434,6 +450,8 @@ function normalizePlace(raw, fallbackLabel = '') {
   const place = { lat, lon, label, name, address, kind };
   if (phone) place.phone = phone;
   if (website) place.website = website;
+  const aliases = normalizeAliases(raw?.aliases);
+  if (aliases.length) place.aliases = aliases;
   return place;
 }
 function loadStoredPlaces(key, limit = 0) {
@@ -1150,7 +1168,34 @@ function makeFavButton(place) {
   });
   return fav;
 }
-function makeResultRow(place, { outside = false } = {}) {
+function makeAliasButton(place) {
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'alias-btn';
+  const name = place.label || coordLabel(place.lat, place.lon);
+  btn.setAttribute('aria-label', `Edit aliases: ${name}`);
+  btn.title = 'Set alias';
+  btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>';
+  btn.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const cur = (place.aliases || []).join(', ');
+    const input = window.prompt(`Aliases for ${name} (comma-separated, e.g. home, σπίτι)`, cur);
+    if (input === null) return;
+    const aliases = normalizeAliases(input);
+    const k = placeKey(place);
+    favouritePlaces = favouritePlaces.map((p) => {
+      if (placeKey(p) !== k) return p;
+      const next = { ...p };
+      if (aliases.length) next.aliases = aliases; else delete next.aliases;
+      return next;
+    });
+    saveStoredPlaces(FAVOURITES_KEY, favouritePlaces);
+    if (listMode === 'favorites') renderFavoritesOnly();
+    else if (listMode === 'suggest') showSuggestions();
+    setSearchStatus(aliases.length ? `Aliases saved: ${aliases.join(', ')}` : 'Aliases cleared.');
+  });
+  return btn;
+}
+function makeResultRow(place, { outside = false, showAlias = false } = {}) {
   const row = document.createElement('div');
   row.className = 'result-row';
   let dist = null;
@@ -1177,6 +1222,12 @@ function makeResultRow(place, { outside = false } = {}) {
     addr.textContent = place.address;
     main.appendChild(addr);
   }
+  if (place.aliases?.length) {
+    const al = document.createElement('span');
+    al.className = 'result-alias';
+    al.textContent = `Alias: ${place.aliases.join(', ')}`;
+    main.appendChild(al);
+  }
   btn.appendChild(main);
   if (outside) {
     const s = document.createElement('span'); s.className = 'result-out'; s.textContent = 'Outside Greece coverage';
@@ -1185,6 +1236,7 @@ function makeResultRow(place, { outside = false } = {}) {
   btn.addEventListener('click', () => pickPlace(place));
   row.append(btn);
   if (dist) row.appendChild(dist);
+  if (showAlias) row.appendChild(makeAliasButton(place));
   row.appendChild(makeFavButton(place));
   return row;
 }
@@ -1222,7 +1274,7 @@ function showSuggestions() {
   box.appendChild(locationRow());
   if (favouritePlaces.length) {
     addSectionHeading(box, 'Favourites');
-    for (const p of favouritePlaces) box.appendChild(makeResultRow(p));
+    for (const p of favouritePlaces) box.appendChild(makeResultRow(p, { showAlias: true }));
   }
   if (recentPlaces.length) {
     addSectionHeading(box, 'Recent searches');
@@ -1242,7 +1294,7 @@ function renderFavoritesOnly() {
   }
   listMode = 'favorites';
   addSectionHeading(box, 'Favourites');
-  for (const p of favouritePlaces) box.appendChild(makeResultRow(p));
+  for (const p of favouritePlaces) box.appendChild(makeResultRow(p, { showAlias: true }));
   box.hidden = false;
   setFavExpanded(true);
 }
@@ -2237,8 +2289,19 @@ function ashContext() {
   // Only send real user coordinates; map center is just the last viewport and
   // would override Ash's Home Assistant location fallback.
   const loc = start || nav.lastFix;
+  const aliases = {};
+  for (const p of favouritePlaces) {
+    for (const a of p.aliases || []) {
+      aliases[a] = {
+        lat: Number(Number(p.lat).toFixed(6)),
+        lon: Number(Number(p.lon).toFixed(6)),
+        label: p.name || p.label,
+      };
+    }
+  }
   return {
     ...(loc ? { lat: Number(Number(loc.lat).toFixed(6)), lon: Number(Number(loc.lon).toFixed(6)) } : {}),
+    ...(Object.keys(aliases).length ? { aliases } : {}),
     mode,
     lang: ashVoiceLang(),
     dest: dest ? { lat: dest.lat, lon: dest.lon, label: dest.label } : null,

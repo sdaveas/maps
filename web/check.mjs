@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v46-'), 'sw.js: cache version bumped to v46');
+assert.ok(sw.includes('maps-shell-v47-'), 'sw.js: cache version bumped to v47');
 assert.ok(sw.includes("url.pathname.startsWith('/ash/')"), 'sw.js: never caches /ash/');
 assert.ok(html.includes('id="ash-voice-btn"') && html.includes('aria-pressed="false"') && html.includes('aria-label="Ask Ash"'),
   'index.html: Ask Ash mic button');
@@ -261,6 +261,11 @@ assert.ok(app.includes('function addRecentPlace') && app.includes('.slice(0, REC
   'app.js: recent list trimmed to 5 and favourites toggled');
 assert.ok(app.includes('function makeFavButton') && app.includes('aria-pressed') && app.includes('function renderFavoritesOnly'),
   'app.js: favourite star on results + expandable favourites list');
+assert.ok(app.includes('function normalizeAliases') && app.includes('function makeAliasButton')
+  && app.includes('showAlias: true') && app.includes('aliases[a] = {')
+  && app.includes('Aliases for ') && app.includes('(comma-separated, e.g. home'),
+  'app.js: favourite aliases editable and sent to Ash context');
+assert.ok(css.includes('.alias-btn') && css.includes('.result-alias'), 'style.css: alias button and badge');
 assert.ok(app.includes('onFavToggle') && app.includes('els.favToggle') && app.includes('els.startSearchBtn') && app.includes('els.openPlannerBtn')
   && app.includes('els.plannerClose'), 'app.js: planner controls wired');
 assert.ok(app.includes('els.openPlannerBtn.hidden = !dest || panelOpen || trip'), 'app.js: navigate icon appears after choosing destination and opens sheet');
