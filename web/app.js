@@ -143,7 +143,7 @@ function placeTrafficToggle() {
   const btn = els.trafficToggle, inNav = document.body.classList.contains('navigating') || document.body.classList.contains('arrived');
   if (!btn) return;
   if (inNav && els.navActionRow) {
-    if (btn.parentElement !== els.navActionRow) els.navActionRow.insertBefore(btn, els.navAudioBtn || null);
+    if (btn.parentElement !== els.navActionRow) els.navActionRow.insertBefore(btn, els.navAshVoiceBtn || els.navAudioBtn || null);
   } else if (!inNav && els.topbar && btn.parentElement !== els.topbar) {
     els.topbar.insertBefore(btn, els.themeToggle || null);
   }

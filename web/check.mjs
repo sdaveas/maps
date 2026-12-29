@@ -52,12 +52,17 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v51-'), 'sw.js: cache version bumped to v51');
+assert.ok(sw.includes('maps-shell-v52-'), 'sw.js: cache version bumped to v52');
 assert.ok(sw.includes("url.pathname.startsWith('/ash/')"), 'sw.js: never caches /ash/');
 assert.ok(html.includes('id="ash-voice-btn"') && html.includes('aria-pressed="false"') && html.includes('aria-label="Ask Ash"'),
   'index.html: Ask Ash mic button');
-assert.ok(html.includes('id="nav-ash-voice-btn"') && html.includes('class="nav-assistant-btn"'),
-  'index.html: Ask Ash button in navigation HUD');
+assert.ok(html.includes('id="nav-ash-voice-btn"') && html.includes('class="nav-assistant-btn"')
+  && html.indexOf('id="nav-action-row"') < html.indexOf('id="nav-ash-voice-btn"')
+  && html.indexOf('id="nav-ash-voice-btn"') < html.indexOf('id="nav-audio-btn"')
+  && html.includes('<svg width="22" height="22"'),
+  'index.html: Ask Ash icon button sits in nav action row beside traffic/audio');
+assert.ok(app.includes('els.navActionRow.insertBefore(btn, els.navAshVoiceBtn || els.navAudioBtn || null)'),
+  'app.js: traffic button is placed beside the nav Ask Ash button');
 assert.ok(css.includes('.mic-btn') && css.includes('.mic-btn[aria-pressed="true"]'), 'style.css: mic button styles');
 assert.ok(css.includes('.nav-assistant-btn') && css.includes('.nav-assistant-btn[aria-pressed="true"]')
   && css.includes('pointer-events: auto'), 'style.css: navigation assistant button styles');
@@ -129,8 +134,8 @@ assert.ok(app.includes('placeTrafficToggle') && app.includes("classList.add('nav
   'app.js: traffic toggle moves into HUD during navigation/arrival and returns to topbar');
 assert.ok(css.includes('body.arrived #nav-side { display: grid; }')
   && css.includes('body.arrived #nav-side > :not(.nav-action-row) { display: none; }')
-  && css.includes('body.arrived #nav-action-row > :not(.traffic-toggle) { display: none; }'),
-  'style.css: traffic toggle stays visible on arrival while audio/walk/recenter hide');
+  && css.includes('body.arrived #nav-action-row > :not(.traffic-toggle):not(.nav-assistant-btn) { display: none; }'),
+  'style.css: traffic + assistant buttons stay visible on arrival while audio/walk/recenter hide');
 assert.ok(app.includes('attributionControl: { compact: false }') && app.includes('wireAttributionDialog')
   && app.includes(".querySelector('.maplibregl-ctrl-attrib')") && app.includes('openAttribDialog()'),
   'app.js: always-visible MapLibre attribution opens the copyright dialog');
