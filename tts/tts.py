@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Natural-voice navigation TTS for self-hosted maps (loopback behind Caddy).
+"""Shared Kokoro TTS sidecar (loopback behind Caddy).
 
 POST /speak  (text/plain, <= 600 chars) -> audio/wav (24 kHz mono 16-bit PCM)
 GET  /health -> {"ok": true, "voice": "...", "greek_voice": "..."}
@@ -7,8 +7,8 @@ GET  /health -> {"ok": true, "voice": "...", "greek_voice": "..."}
 All speech uses the same Kokoro-82M voice. Greek-script passages (Athens street
 names, or full Greek directions) are converted to Greek IPA with espeak-ng and
 injected as Kokoro phoneme overrides, so the English and Greek parts flow in
-one voice and one clip. Rendered phrases are cached in memory. The PWA falls
-back to the browser SpeechSynthesis voice if this service is unreachable.
+one voice and one clip. Rendered phrases are cached in memory. Any tailnet
+service (maps PWA, Ash chat UI, ...) can POST text to /speak.
 """
 import io
 import json
@@ -25,11 +25,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 from kokoro import KPipeline
 
-HOST = os.environ.get("MAPS_TTS_HOST", "127.0.0.1")
-PORT = int(os.environ.get("MAPS_TTS_PORT", "8084"))
-VOICE = os.environ.get("MAPS_TTS_VOICE", "af_heart")
-SPEED = float(os.environ.get("MAPS_TTS_SPEED", "1.0"))
-ESPEAK_BIN = os.environ.get("MAPS_ESPEAK_BIN", "espeak-ng")
+HOST = os.environ.get("TTS_HOST", "127.0.0.1")
+PORT = int(os.environ.get("TTS_PORT", "8084"))
+VOICE = os.environ.get("TTS_VOICE", "af_heart")
+SPEED = float(os.environ.get("TTS_SPEED", "1.0"))
+ESPEAK_BIN = os.environ.get("TTS_ESPEAK_BIN", "espeak-ng")
 SAMPLE_RATE = 24000
 MAX_CHARS = 600
 CACHE_MAX = 64
@@ -47,7 +47,7 @@ STATIC_PHRASES = (
     "You have arrived.",
 )
 
-print(f"maps-tts: loading Kokoro voice={VOICE} speed={SPEED}", flush=True)
+print(f"tts: loading Kokoro voice={VOICE} speed={SPEED}", flush=True)
 PIPELINE = KPipeline(lang_code="a")
 KOKORO_CHARS = set(PIPELINE.model.vocab)
 
@@ -124,7 +124,7 @@ def clean_text(raw):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "maps-tts"
+    server_version = "tts"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
@@ -183,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             wav = synth(text)
         except Exception as exc:  # noqa: BLE001 - report failure, browser falls back
-            sys.stderr.write(f"maps-tts: synthesis failed: {exc}\n")
+            sys.stderr.write(f"tts: synthesis failed: {exc}\n")
             self.send_json(500, {"error": "synthesis failed"})
             return
         if "warm=1" in query.split("&"):
@@ -206,10 +206,10 @@ def main():
         try:
             synth(phrase)
         except Exception as exc:  # noqa: BLE001
-            sys.stderr.write(f"maps-tts: warmup failed for {phrase!r}: {exc}\n")
+            sys.stderr.write(f"tts: warmup failed for {phrase!r}: {exc}\n")
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.daemon_threads = True
-    print(f"maps-tts: listening on http://{HOST}:{PORT}", flush=True)
+    print(f"tts: listening on http://{HOST}:{PORT}", flush=True)
     server.serve_forever()
 
 

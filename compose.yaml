@@ -89,7 +89,7 @@ services:
       retries: 3
       start_period: 5s
 
-  # Natural navigation voice (Kokoro-82M); model weights cached in maps-tts.
+  # Natural navigation voice (Kokoro-82M); model weights cached in tts.
   # First start downloads ~330 MB from Hugging Face; the PWA falls back to
   # browser speech whenever /tts/ is unreachable.
   tts:
@@ -98,7 +98,7 @@ services:
       dockerfile: docker/Dockerfile.tts
     restart: unless-stopped
     volumes:
-      - maps-tts:/data
+      - tts:/data
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/health', timeout=5)\""]
       interval: 30s
@@ -119,4 +119,4 @@ volumes:
   maps-tiles:
   maps-valhalla:
   maps-nominatim:
-  maps-tts:
+  tts:

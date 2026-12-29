@@ -237,7 +237,7 @@ maps.br3.space (homelab/hosts/server/Caddyfile is deployed source of truth)
   favourite are ignored by the PWA UI. Android only GETs in M2, caches the map
   in Prefs, and sends it in Ash context with the truncation rule above. No
   favourites/recents sync in M2.
-- **STT (M3):** add a `maps-stt` service beside maps-tts (loopback port 8085).
+- **STT (M3):** add a `maps-stt` service beside the shared tts service (loopback port 8085).
   External `/stt/transcribe` maps to internal `/transcribe`, `/stt/health` to
   `/health`. Contract: `POST /transcribe` with raw body `audio/wav` (16 kHz
   mono 16-bit PCM, decoded duration <= 15 s / <= 480 KB), `X-Lang: el` or

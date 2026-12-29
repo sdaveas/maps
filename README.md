@@ -46,7 +46,7 @@ browser ──HTTPS──▶ Caddy (same origin)
                     ├─ /valhalla/*    Valhalla 3.9.3   (routing)
                     ├─ /nominatim/*   Nominatim 5.3    (search/reverse)
                     ├─ /lookup/*      maps-lookup      (opt-in place details)
-                    ├─ /tts/*         maps-tts        (Kokoro navigation voice)
+                    ├─ /tts/*         tts             (shared Kokoro voice)
                     ├─ /tiles/*       PMTiles          (Range-served vector tiles)
                     └─ /traffic/*     TomTom flow tiles (optional, key added here)
 ```
@@ -85,11 +85,11 @@ All keys are optional.
 | `MAPS_HTTP_PORT` | `8080` | Localhost port published by Compose |
 | `MAPS_LOOKUP_HOST` | `127.0.0.1` (set to `0.0.0.0` in Compose) | Lookup service bind address |
 | `MAPS_LOOKUP_PORT` | `8083` | Lookup service port |
-| `MAPS_TTS_HOST` | `127.0.0.1` (set to `0.0.0.0` in Compose) | TTS service bind address |
-| `MAPS_TTS_PORT` | `8084` | TTS service port |
-| `MAPS_TTS_VOICE` | `af_heart` | Kokoro voice id |
-| `MAPS_TTS_SPEED` | `1.0` | Kokoro speech rate |
-| `MAPS_ESPEAK_BIN` | `espeak-ng` | espeak-ng binary used to phonemize Greek text |
+| `TTS_HOST` | `127.0.0.1` (set to `0.0.0.0` in Compose) | TTS service bind address |
+| `TTS_PORT` | `8084` | TTS service port |
+| `TTS_VOICE` | `af_heart` | Kokoro voice id |
+| `TTS_SPEED` | `1.0` | Kokoro speech rate |
+| `TTS_ESPEAK_BIN` | `espeak-ng` | espeak-ng binary used to phonemize Greek text |
 
 ## Exposing it
 
@@ -122,7 +122,7 @@ there is no build step. `node web/check.mjs` runs static assertions.
 Brave HTML lookups) with in-memory result caching. It fetches outbound pages
 only when the user taps **Look up details**.
 
-`tts/maps-tts.py` serves 24 kHz WAV navigation cues (`POST /tts/speak`,
+`tts/tts.py` serves 24 kHz WAV navigation cues (`POST /tts/speak`,
 `GET /tts/health`) with an in-memory LRU cache. English passages use
 Kokoro-82M. Any Greek-script passage (e.g. an Athens street name inside an
 English instruction) is converted to Greek IPA with `espeak-ng` and passed to

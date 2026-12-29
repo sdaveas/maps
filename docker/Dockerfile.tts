@@ -11,12 +11,12 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
  && python -m spacy download en_core_web_sm
 
 WORKDIR /app
-COPY tts/maps-tts.py /app/maps-tts.py
+COPY tts/tts.py /app/tts.py
 
-ENV MAPS_TTS_HOST=0.0.0.0 \
-    MAPS_TTS_PORT=8084 \
+ENV TTS_HOST=0.0.0.0 \
+    TTS_PORT=8084 \
     HF_HOME=/data \
     PYTHONUNBUFFERED=1
 
 EXPOSE 8084
-CMD ["python", "/app/maps-tts.py"]
+CMD ["python", "/app/tts.py"]
