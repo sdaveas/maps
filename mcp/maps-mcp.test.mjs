@@ -1,12 +1,12 @@
 import assert from "node:assert";
 import http from "node:http";
-import { handleRpc, configFromEnv, normalizeNominatim, normalizeReverse, haversineMeters, inCoverage, createHttpServer } from "./maps-mcp.mjs";
+import { handleRpc, configFromEnv, normalizeNominatim, normalizeReverse, haversineMeters, inCoverage, createHttpServer, categoryForQuery } from "./maps-mcp.mjs";
 
 // Stub Nominatim/Valhalla/lookup on ephemeral ports.
 const state = {
   search: [], lookup: {}, route: null, routeStatus: 200, reverse: null, reverseStatus: 200,
   calls: { search: 0, lookup: 0, route: 0, reverse: 0 },
-  lastRouteBody: null, lastSearchUrl: null, lastReverseUrl: null,
+  lastRouteBody: null, lastSearchUrl: null, lastReverseUrl: null, overpass: [], lastOverpassQuery: null,
 };
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, "http://x");
@@ -19,6 +19,10 @@ const server = http.createServer((req, res) => {
     state.calls.reverse++; state.lastReverseUrl = req.url;
     if (state.reverseStatus !== 200) return send(state.reverseStatus, { error: "reverse failed" });
     return send(200, state.reverse || {});
+  }
+  if (u.pathname === "/overpass") {
+    state.lastOverpassQuery = u.searchParams.get("data");
+    return send(200, { elements: state.overpass || [] });
   }
   if (u.pathname === "/lookup") {
     state.calls.lookup++;
@@ -43,7 +47,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
-const cfg = configFromEnv({ MAPS_NOMINATIM_URL: base, MAPS_VALHALLA_URL: base, MAPS_LOOKUP_URL: base });
+const cfg = configFromEnv({ MAPS_NOMINATIM_URL: base, MAPS_VALHALLA_URL: base, MAPS_LOOKUP_URL: base, MAPS_OVERPASS_URL: base + "/overpass" });
 
 const item = (name, lat, lon, extra = {}) => ({
   name, display_name: `${name}, ${extra.street || "Odos 1"}, Athens`, lat: String(lat), lon: String(lon),
@@ -74,6 +78,11 @@ const call = async (name, args) => {
   assert.equal(normalizeNominatim(item("Kafe Neon", 37.98, 23.72)).address, "Odos 1, Athens");
   assert.equal(normalizeNominatim({ display_name: "A, B", lat: "1", lon: "2" }).name, "A");
   assert.equal(normalizeNominatim({ name: "X", lat: "nan", lon: "2" }), null);
+  assert.deepEqual(categoryForQuery("academic cafeteria"), { amenity: "cafe" });
+  assert.deepEqual(categoryForQuery("Coffee Shop"), { amenity: "cafe" });
+  assert.deepEqual(categoryForQuery("φαρμακείο"), { amenity: "pharmacy" });
+  assert.deepEqual(categoryForQuery("bakery"), { shop: "bakery" });
+  assert.equal(categoryForQuery("Cafe Uno 2007"), null);
   const rev = normalizeReverse({ display_name: "9 Odos 1, Athens, Greece", lat: "37.98", lon: "23.72", address: { house_number: "9", road: "Odos 1", suburb: "Zografou", municipality: "Athens", postcode: "157 73", country: "Greece" } });
   assert.deepEqual(rev, { display_name: "9 Odos 1, Athens, Greece", street: "Odos 1", house_number: "9", area: "Zografou", city: "Athens", postcode: "157 73", country: "Greece", lat: 37.98, lon: 23.72 });
   assert.equal(normalizeReverse({ address: { pedestrian: "Dionysiou Areopagitou" } }).street, "Dionysiou Areopagitou");
@@ -140,6 +149,25 @@ const call = async (name, args) => {
   // distance sort without near -> error
   const noNear = await call("search_places", { query: "coffee", sort_by: "distance" });
   assert.equal(noNear.isError, true);
+}
+
+// --- search: generic category uses Overpass tags around the user ---
+{
+  state.overpass = [
+    { type: "node", id: 1, lat: 37.99, lon: 23.72, tags: { name: "Far Canteen", amenity: "cafe" } },
+    { type: "way", id: 2, center: { lat: 37.981, lon: 23.72 }, tags: {
+      name: "Near Canteen", amenity: "cafe", "addr:street": "Ηρώων Πολυτεχνείου", "addr:housenumber": "9", "addr:suburb": "Ζωγράφου",
+    } },
+  ];
+  state.search = [];
+  const { isError, payload } = await call("search_places", { query: "academic cafeteria", near_lat: 37.98, near_lon: 23.72, limit: 2 });
+  assert.equal(isError, false);
+  assert.deepEqual(payload.places.map((p) => p.name), ["Near Canteen", "Far Canteen"]);
+  assert.equal(payload.places[0].label, "Near Canteen, Ηρώων Πολυτεχνείου 9, Ζωγράφου");
+  assert.match(state.lastOverpassQuery, /around:2000,37\.98,23\.72/);
+  assert.match(state.lastOverpassQuery, /\["amenity"="cafe"\]/);
+  assert.equal(payload.ash_action.type, "show_places");
+  state.overpass = [];
 }
 
 // --- search: min_rating strict, unrated dropped + counted, note when empty ---

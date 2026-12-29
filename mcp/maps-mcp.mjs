@@ -23,6 +23,7 @@ export function configFromEnv(env = process.env) {
     nominatim: (env.MAPS_NOMINATIM_URL || "http://127.0.0.1:8081").replace(/\/+$/, ""),
     valhalla: (env.MAPS_VALHALLA_URL || "http://127.0.0.1:8002").replace(/\/+$/, ""),
     lookup: (env.MAPS_LOOKUP_URL || "http://127.0.0.1:8083").replace(/\/+$/, ""),
+    overpass: env.MAPS_OVERPASS_URL || "https://overpass-api.de/api/interpreter",
     httpHost: env.MAPS_MCP_HTTP_HOST || "127.0.0.1",
     httpPort: Number(env.MAPS_MCP_HTTP_PORT || 8098),
     token: env.MAPS_MCP_TOKEN || "",
@@ -105,6 +106,92 @@ function isFiniteNum(v) {
   return typeof v === "number" && Number.isFinite(v);
 }
 
+// Generic category words map to OSM tags. Overpass finds places by tag
+// around the user, so "cafeteria" means cafes/canteens, not a venue literally
+// named "Cafeteria".
+const CATEGORY_TAGS = {
+  cafeteria: { amenity: "cafe" }, cafeterias: { amenity: "cafe" }, cafe: { amenity: "cafe" },
+  cafes: { amenity: "cafe" }, coffee: { amenity: "cafe" }, "coffee shop": { amenity: "cafe" },
+  coffeehouse: { amenity: "cafe" }, "καφετερια": { amenity: "cafe" }, "καφενειο": { amenity: "cafe" },
+  "καφε": { amenity: "cafe" }, "κυλικειο": { amenity: "cafe" },
+  pharmacy: { amenity: "pharmacy" }, pharmacies: { amenity: "pharmacy" }, "φαρμακειο": { amenity: "pharmacy" },
+  restaurant: { amenity: "restaurant" }, restaurants: { amenity: "restaurant" },
+  "εστιατοριο": { amenity: "restaurant" }, tavern: { amenity: "restaurant" },
+  taverna: { amenity: "restaurant" }, "ταβερνα": { amenity: "restaurant" },
+  "fast food": { amenity: "fast_food" }, "φαστ φουντ": { amenity: "fast_food" },
+  bar: { amenity: "bar" }, bars: { amenity: "bar" }, "μπαρ": { amenity: "bar" },
+  bank: { amenity: "bank" }, banks: { amenity: "bank" }, "τραπεζα": { amenity: "bank" },
+  atm: { amenity: "atm" }, atms: { amenity: "atm" },
+  cinema: { amenity: "cinema" }, cinemas: { amenity: "cinema" }, "σινεμα": { amenity: "cinema" },
+  hospital: { amenity: "hospital" }, hospitals: { amenity: "hospital" }, "νοσοκομειο": { amenity: "hospital" },
+  clinic: { amenity: "clinic" }, clinics: { amenity: "clinic" }, "ιατρειο": { amenity: "clinic" },
+  police: { amenity: "police" }, "αστυνομια": { amenity: "police" },
+  fuel: { amenity: "fuel" }, "gas station": { amenity: "fuel" }, "βενζιναδικο": { amenity: "fuel" },
+  "post office": { amenity: "post_office" }, "ταχυδρομειο": { amenity: "post_office" },
+  marketplace: { amenity: "marketplace" }, "λαικη": { amenity: "marketplace" },
+  bakery: { shop: "bakery" }, bakeries: { shop: "bakery" }, "φουρνος": { shop: "bakery" },
+  "αρτοποιειο": { shop: "bakery" },
+  supermarket: { shop: "supermarket" }, supermarkets: { shop: "supermarket" },
+  "σουπερ μαρκετ": { shop: "supermarket" },
+  kiosk: { shop: "kiosk" }, "περιπτερο": { shop: "kiosk" },
+  gym: { leisure: "fitness_centre" }, gyms: { leisure: "fitness_centre" },
+  "fitness centre": { leisure: "fitness_centre" }, "fitness center": { leisure: "fitness_centre" },
+  "γυμναστηριο": { leisure: "fitness_centre" },
+  hotel: { tourism: "hotel" }, hotels: { tourism: "hotel" }, "ξενοδοχειο": { tourism: "hotel" },
+};
+const CATEGORY_MODIFIERS = new Set([
+  "a", "an", "the", "some", "any", "near", "nearest", "closest", "close", "best", "good", "nice",
+  "top", "cheap", "local", "open", "now", "me", "my", "to", "for", "around", "here", "academic",
+  "university", "student", "students", "campus", "φοιτητικο", "φοιτητικη", "πανεπιστημιακο",
+  "πανεπιστημιακη", "ακαδημαικο", "ακαδημαικη", "κοντα", "κοντινο", "κοντινη", "μου",
+  "καλυτερο", "καλυτερη", "φτηνο", "φθηνη", "φθηνο", "πιο",
+]);
+function queryKey(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/ς/g, "σ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+export function categoryForQuery(query) {
+  const key = queryKey(query);
+  if (!key) return null;
+  if (CATEGORY_TAGS[key]) return CATEGORY_TAGS[key];
+  const words = key.split(" ");
+  if (words.length < 2) return null;
+  const hits = [...new Set(words.filter((w) => CATEGORY_TAGS[w]))];
+  if (hits.length !== 1) return null;
+  if (!words.filter((w) => w !== hits[0]).every((w) => CATEGORY_MODIFIERS.has(w))) return null;
+  return CATEGORY_TAGS[hits[0]];
+}
+
+function overpassPlace(el, tagKey) {
+  const t = el?.tags || {};
+  const name = String(t.name || "").trim();
+  const lat = Number(el?.lat ?? el?.center?.lat), lon = Number(el?.lon ?? el?.center?.lon);
+  if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const street = [t["addr:street"], t["addr:housenumber"]].filter(Boolean).join(" ");
+  const area = [
+    t["addr:suburb"] || t["addr:neighbourhood"] || t["addr:quarter"],
+    t["addr:city"] || t["addr:town"] || t["addr:village"],
+  ].filter(Boolean).join(", ");
+  const label = [name, street, area].filter(Boolean).join(", ");
+  const address = [street, area].filter(Boolean).join(", ");
+  return { name, label, address, lat, lon, category: tagKey };
+}
+
+async function overpassPlaces(tag, limit, cfg, near) {
+  const [key, value] = Object.entries(tag)[0];
+  const count = Math.min(50, Math.max(20, limit * 4));
+  for (const radius of [2000, 8000]) {
+    const q = `[out:json][timeout:8];(nwr(around:${radius},${near.lat},${near.lon})["${key}"="${value}"];);out center tags ${count};`;
+    const u = new URL(cfg.overpass);
+    u.searchParams.set("data", q);
+    const data = await fetchJson(u, { timeoutMs: 10000 });
+    const places = (Array.isArray(data?.elements) ? data.elements : [])
+      .map((el) => overpassPlace(el, key)).filter(Boolean);
+    if (places.length) return places;
+  }
+  return [];
+}
+
 async function nominatimSearch(query, limit, cfg, near = null) {
   const run = async ({ box = false } = {}) => {
     const u = new URL(cfg.nominatim + "/search");
@@ -171,7 +258,15 @@ async function callTool(name, args, cfg) {
         if (!isFinite(minRating) || minRating < 0 || minRating > 5) throw new Error("min_rating must be a number 0..5");
       }
 
-      let places = await nominatimSearch(query, 10, cfg, near);
+      // Generic category words ("cafeteria", "pharmacy", "bakery") search OSM
+      // tags around the user. Literal name search is only the fallback.
+      const category = near ? categoryForQuery(query) : null;
+      let places = null;
+      if (category) {
+        try { places = await overpassPlaces(category, limit, cfg, near); }
+        catch { places = null; }
+      }
+      if (!places || !places.length) places = await nominatimSearch(query, 10, cfg, near);
       if (near) places = places.map((p) => ({ ...p, distance: haversineMeters(near, p) }));
 
       let unratedCount = 0;
@@ -321,7 +416,7 @@ export const TOOLS = [
   },
   {
     name: "search_places",
-    description: "Search places by name/category (e.g. 'coffee', 'pharmacy'). Optional near_lat/near_lon adds distance and enables distance sort; min_rating filters to places whose rating is at least that value (places without a known rating are dropped and counted in unrated_count).",
+    description: "Search places by name or generic category (e.g. 'cafeteria', 'cafe', 'pharmacy', 'restaurant'). With near_lat/near_lon, generic category terms search OSM tags around that point (not venues literally named like the category) and enable distance sort; min_rating filters to places whose rating is at least that value (places without a known rating are dropped and counted in unrated_count).",
     inputSchema: {
       type: "object",
       properties: {
