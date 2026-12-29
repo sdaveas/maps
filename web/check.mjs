@@ -318,6 +318,14 @@ assert.ok(app.includes('els.placeGoogle.href') && app.includes('google.com/searc
   && app.includes('encodeURIComponent(searchQuery)') && !app.includes('tripadvisor'),
   'app.js: place card builds encoded Google search link only');
 assert.ok(css.includes('.place-actions') && css.includes('.place-action-btn'), 'style.css: place card action row styles');
+assert.ok(css.includes('.endpoint-value.is-placeholder { color: var(--placeholder); }'),
+  'style.css: unset endpoint values use placeholder color');
+assert.ok(app.includes("els.startLabel.classList.toggle('is-placeholder', !start)")
+  && app.includes("els.destLabel.classList.toggle('is-placeholder', !dest)"),
+  'app.js: endpoint placeholder class reflects whether start/dest are set');
+assert.ok(html.includes('id="start-label" class="endpoint-value is-placeholder"')
+  && html.includes('id="dest-label" class="endpoint-value is-placeholder"'),
+  'index.html: initial unset endpoints carry placeholder class');
 console.log('check.mjs planner-ux OK');
 
 // ---------- POI label tap hit-testing ----------
