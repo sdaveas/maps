@@ -779,8 +779,10 @@ function setPanelOpen(open) {
 function refreshEndpointUI() {
   els.startLabel.textContent = start ? start.label : 'Not set';
   els.startLabel.title = start ? start.label : '';
+  els.startLabel.classList.toggle('is-placeholder', !start);
   els.destLabel.textContent = dest ? dest.label : 'Not set — tap the map or search';
   els.destLabel.title = dest ? dest.label : '';
+  els.destLabel.classList.toggle('is-placeholder', !dest);
   if (els.swapEndpoints) els.swapEndpoints.disabled = !start || !dest;
   if (els.mapHint) {
     const needStart = !start && !!dest;
