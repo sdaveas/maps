@@ -1,6 +1,7 @@
 package space.br3.maps
 
 import android.app.Activity
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -21,6 +22,8 @@ class SetupActivity : Activity() {
     private lateinit var tokenInput: EditText
     private lateinit var langSpinner: Spinner
     private lateinit var testButton: Button
+    private lateinit var diagnosticsButton: Button
+    private lateinit var pendingView: TextView
     private lateinit var statusView: TextView
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -34,6 +37,8 @@ class SetupActivity : Activity() {
         tokenInput = findViewById(R.id.ash_token)
         langSpinner = findViewById(R.id.lang_spinner)
         testButton = findViewById(R.id.test_button)
+        diagnosticsButton = findViewById(R.id.location_diagnostics)
+        pendingView = findViewById(R.id.pending_destination)
         statusView = findViewById(R.id.status)
 
         serverUrlInput.setText(Prefs.serverUrl(this))
@@ -50,14 +55,83 @@ class SetupActivity : Activity() {
 
         findViewById<Button>(R.id.save_button).setOnClickListener { save() }
         testButton.setOnClickListener { runTest() }
+        diagnosticsButton.setOnClickListener {
+            statusView.text = LocationHub.lastKnownSummary(this)
+        }
 
         statusView.text = "Configure the server and Ash token, then connect the phone to the car."
+        refreshPending()
+        handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPending()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun refreshPending() {
+        val p = Prefs.pendingNav(this)
+        pendingView.text = if (p == null) {
+            getString(R.string.setup_pending_none)
+        } else {
+            "Pending destination: ${p.label} (${p.mode.label}, ${if (p.autoStart) "starts guidance" else "route preview"})"
+        }
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        val parsed = IntentCore.parse(intent.action, intent.dataString) ?: return
+        val q = parsed.query ?: return
+        if (parsed.addStop || q.addStop) {
+            statusView.text = "Adding a stop is not supported. Start a new navigation instead."
+            return
+        }
+        if (q.lat != null && q.lon != null) {
+            val label = q.label?.takeIf { it.isNotBlank() } ?: Geo.coordLabel(q.lat, q.lon)
+            Prefs.savePendingNav(this, PendingNav(q.lat, q.lon, label, q.mode, q.autoStart))
+            refreshPending()
+            statusView.text = "Pending destination saved: $label. Open br3 Maps in the car."
+            return
+        }
+        val query = q.query?.trim().orEmpty()
+        if (query.isEmpty()) {
+            statusView.text = "Could not find destination"
+            return
+        }
+        statusView.text = "Finding destination for \"$query\"…"
+        val base = Prefs.serverUrl(this)
+        val mode = q.mode
+        val autoStart = q.autoStart
+        executor.execute {
+            val result = try {
+                Net.geocode(base, query)
+            } catch (e: Exception) {
+                null
+            }
+            mainHandler.post {
+                if (isDestroyed) return@post
+                if (result == null) {
+                    statusView.text = "Could not find destination"
+                } else {
+                    val pending = PendingNav(result.lat, result.lon, result.label, mode, autoStart)
+                    Prefs.savePendingNav(this, pending)
+                    refreshPending()
+                    statusView.text = "Pending destination saved: ${result.label}. Open br3 Maps in the car."
+                }
+            }
+        }
     }
 
     private fun save() {

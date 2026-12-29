@@ -91,4 +91,5 @@ dependencies {
     implementation("androidx.car.app:app:1.8.0")
     implementation("androidx.car.app:app-projected:1.8.0")
     implementation("org.maplibre.gl:android-sdk:13.8.1")
+    testImplementation("junit:junit:4.13.2")
 }
