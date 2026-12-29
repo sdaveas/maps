@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">br3 Maps</string>
+    <string name="setup_title">br3 Maps</string>
+    <string name="setup_subtitle">Android Auto companion setup</string>
+    <string name="setup_server_hint">Server URL</string>
+    <string name="setup_token_hint">Ash token</string>
+    <string name="setup_language_label">Ash language</string>
+    <string name="setup_save">Save</string>
+    <string name="setup_test">Test connection</string>
+    <string name="setup_instructions">Connect this phone to the car with Android Auto, keep Tailscale connected, then open br3 Maps on the car screen. Setup is only needed on the phone.</string>
+
+    <string-array name="languages">
+        <item>Greek (el-GR)</item>
+        <item>English (en-US)</item>
+    </string-array>
+</resources>

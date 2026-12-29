@@ -1,0 +1,151 @@
+package space.br3.maps
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.TextView
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+class SetupActivity : Activity() {
+    private lateinit var serverUrlInput: EditText
+    private lateinit var tokenInput: EditText
+    private lateinit var langSpinner: Spinner
+    private lateinit var testButton: Button
+    private lateinit var statusView: TextView
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_setup)
+
+        serverUrlInput = findViewById(R.id.server_url)
+        tokenInput = findViewById(R.id.ash_token)
+        langSpinner = findViewById(R.id.lang_spinner)
+        testButton = findViewById(R.id.test_button)
+        statusView = findViewById(R.id.status)
+
+        serverUrlInput.setText(Prefs.serverUrl(this))
+        tokenInput.setText(Prefs.ashToken(this))
+
+        val adapter = ArrayAdapter.createFromResource(
+            this,
+            R.array.languages,
+            android.R.layout.simple_spinner_item
+        )
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        langSpinner.adapter = adapter
+        langSpinner.setSelection(if (Prefs.lang(this) == "el-GR") 0 else 1)
+
+        findViewById<Button>(R.id.save_button).setOnClickListener { save() }
+        testButton.setOnClickListener { runTest() }
+
+        statusView.text = "Configure the server and Ash token, then connect the phone to the car."
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun save() {
+        val url = normalizeServerUrl(serverUrlInput.text.toString())
+        if (url == null) {
+            statusView.text = invalidUrlMessage()
+            return
+        }
+        Prefs.setServerUrl(this, url)
+        Prefs.setAshToken(this, tokenInput.text.toString().trim())
+        Prefs.setLang(this, if (langSpinner.selectedItemPosition == 0) "el-GR" else "en-US")
+        serverUrlInput.setText(url)
+        statusView.text = "Saved. Connect the phone to the car and open br3 Maps."
+    }
+
+    private fun runTest() {
+        val base = normalizeServerUrl(serverUrlInput.text.toString())
+        if (base == null) {
+            statusView.text = invalidUrlMessage()
+            return
+        }
+        testButton.isEnabled = false
+        statusView.text = "Testing…"
+        executor.execute {
+            val result = try {
+                val tilesBody = fetchText("$base/tiles/current.json")
+                val file = JSONObject(tilesBody).optString("file")
+                val tilesMessage = if (file.isNotBlank()) {
+                    "Tiles: $file"
+                } else {
+                    "Tiles: response has no file field"
+                }
+                val healthCode = fetchStatus("$base/ash/health")
+                val healthMessage = if (healthCode in 200..299) {
+                    "Ash gateway: reachable"
+                } else {
+                    "Ash gateway: HTTP $healthCode"
+                }
+                "$tilesMessage\n$healthMessage\nToken not validated in this build."
+            } catch (e: Exception) {
+                "Test failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+            mainHandler.post {
+                if (isDestroyed) return@post
+                statusView.text = result
+                testButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun normalizeServerUrl(raw: String): String? {
+        val value = raw.trim().trimEnd('/')
+        if (value.isEmpty()) return null
+        val uri = Uri.parse(value)
+        if (uri.host.isNullOrBlank()) return null
+        return when (uri.scheme?.lowercase()) {
+            "https" -> value
+            "http" -> if (BuildConfig.DEBUG) value else null
+            else -> null
+        }
+    }
+
+    private fun invalidUrlMessage(): String =
+        if (BuildConfig.DEBUG) "Enter a valid http(s):// server URL" else "Enter a valid https:// server URL"
+
+    private fun fetchText(url: String): String {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 15_000
+            connection.useCaches = false
+            val code = connection.responseCode
+            if (code !in 200..299) throw IOException("HTTP $code from $url")
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun fetchStatus(url: String): Int {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 15_000
+            connection.useCaches = false
+            return connection.responseCode
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
