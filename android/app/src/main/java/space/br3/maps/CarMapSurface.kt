@@ -2,7 +2,7 @@ package space.br3.maps
 
 import android.app.Presentation
 import android.graphics.Color
-import android.graphics.Point
+import android.graphics.PointF
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -29,6 +29,7 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import java.util.concurrent.Executors
 import kotlin.math.ln
+import kotlin.math.pow
 
 class CarMapSurface(private val session: Session) : SurfaceCallback, DefaultLifecycleObserver {
     private val carContext: CarContext
@@ -134,14 +135,24 @@ class CarMapSurface(private val session: Session) : SurfaceCallback, DefaultLife
 
     override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
         val currentMap = map ?: return
-        if (!scaleFactor.isFinite() || scaleFactor <= 0f) return
+        if (!scaleFactor.isFinite() || scaleFactor <= 0f || scaleFactor == 1f) return
         val delta = ln(scaleFactor.toDouble()) / ln(2.0)
-        val update = if (focusX >= 0f && focusY >= 0f) {
-            CameraUpdateFactory.zoomBy(delta, Point(focusX.toInt(), focusY.toInt()))
-        } else {
-            CameraUpdateFactory.zoomBy(delta)
+        if (focusX < 0f || focusY < 0f) {
+            currentMap.moveCamera(CameraUpdateFactory.zoomBy(delta))
+            return
         }
-        currentMap.moveCamera(update)
+        // zoomBy(delta, point) did not keep the focal point fixed, so adjust the target ourselves.
+        val current = currentMap.cameraPosition
+        val target = current.target ?: return
+        val projection = currentMap.projection
+        val scale = 2.0.pow(delta)
+        val anchor = projection.toScreenLocation(target)
+        val keep = PointF(
+            focusX + ((anchor.x - focusX) / scale).toFloat(),
+            focusY + ((anchor.y - focusY) / scale).toFloat(),
+        )
+        val newTarget = projection.fromScreenLocation(keep)
+        currentMap.moveCamera(CameraUpdateFactory.newLatLngZoom(newTarget, current.zoom + delta))
     }
 
     override fun onFling(velocityX: Float, velocityY: Float) {
@@ -274,8 +285,8 @@ class CarMapSurface(private val session: Session) : SurfaceCallback, DefaultLife
             isLogoEnabled = false
         }
         readyMap.setLatLngBoundsForCameraTarget(CAMERA_MAX_BOUNDS)
-        readyMap.moveCamera(CameraUpdateFactory.newLatLngZoom(ATHENS, INITIAL_ZOOM))
         applyVisibleAreaPadding()
+        readyMap.moveCamera(CameraUpdateFactory.newLatLngZoom(ATHENS, INITIAL_ZOOM))
         loadStyle()
     }
 

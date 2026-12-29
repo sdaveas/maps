@@ -1,5 +1,6 @@
 package space.br3.maps
 
+import android.net.Uri
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
@@ -98,10 +99,10 @@ class MapsScreen(
 
     private fun infoText(): String {
         val server = Prefs.serverUrl(carContext)
-        return "Version ${BuildConfig.VERSION_NAME}\n" +
-            "Server: $server\n" +
-            "Map data © OpenStreetMap contributors · Protomaps\n" +
-            "Ask Ash and navigation arrive in later milestones."
+        val host = Uri.parse(server).host?.takeIf { it.isNotBlank() } ?: server
+        // Host clips MessageTemplate bodies to two lines; keep all required info on those two.
+        return "Version ${BuildConfig.VERSION_NAME} · $host · 0 aliases\n" +
+            "© OpenStreetMap contributors · Protomaps"
     }
 
     private companion object {
