@@ -298,6 +298,11 @@ assert.ok(app.includes('function normalizeAliases') && app.includes('function ma
   && app.includes('showAlias: true') && app.includes('aliases[a] = {')
   && app.includes('Aliases for ') && app.includes('(comma-separated, e.g. home'),
   'app.js: favourite aliases editable and sent to Ash context');
+assert.ok(app.includes('function syncAliasesFromServer') && app.includes('function syncAliasesToServer')
+  && app.includes('function ashAliasesPayload') && app.includes("fetch('/ash/aliases'")
+  && app.includes("method: 'PUT'") && app.includes('void syncAliasesFromServer()')
+  && app.includes('void syncAliasesToServer()'),
+  'app.js: cross-device aliases GET on load, PUT after favourite/alias edits');
 assert.ok(css.includes('.alias-btn') && css.includes('.result-alias'), 'style.css: alias button and badge');
 assert.ok(app.includes('onFavToggle') && app.includes('els.favToggle') && app.includes('els.startSearchBtn') && app.includes('els.openPlannerBtn')
   && app.includes('els.plannerClose'), 'app.js: planner controls wired');

@@ -497,6 +497,7 @@ function toggleFavourite(place) {
     ? favouritePlaces.filter((x) => placeKey(x) !== k)
     : [p, ...favouritePlaces.filter((x) => placeKey(x) !== k)];
   saveStoredPlaces(FAVOURITES_KEY, favouritePlaces);
+  void syncAliasesToServer();
   return !was;
 }
 
@@ -1190,6 +1191,7 @@ function makeAliasButton(place) {
       return next;
     });
     saveStoredPlaces(FAVOURITES_KEY, favouritePlaces);
+    void syncAliasesToServer();
     if (listMode === 'favorites') renderFavoritesOnly();
     else if (listMode === 'suggest') showSuggestions();
     setSearchStatus(aliases.length ? `Aliases saved: ${aliases.join(', ')}` : 'Aliases cleared.');
@@ -2290,6 +2292,73 @@ function ashVoiceLang() {
   return String(navigator.language || 'en').toLowerCase().startsWith('el') ? 'el-GR' : 'en-US';
 }
 function ashSetVoiceLang(v) { try { localStorage.setItem(VOICE_LANG_KEY, v); } catch { /* session-only */ } }
+function ashStoredToken() {
+  try { return localStorage.getItem(ASH_TOKEN_KEY) || ''; } catch { return ''; }
+}
+function ashAliasesPayload() {
+  const aliases = {};
+  for (const p of favouritePlaces) {
+    for (const a of p.aliases || []) {
+      const key = String(a).trim().replace(/\s+/g, ' ');
+      if (!key || [...key].length > 60) continue;
+      const label = [...String(p.name || p.label || key).trim().replace(/\s+/g, ' ')].slice(0, 80).join('') || key;
+      aliases[key] = {
+        lat: Number(Number(p.lat).toFixed(6)),
+        lon: Number(Number(p.lon).toFixed(6)),
+        label,
+      };
+    }
+  }
+  return aliases;
+}
+async function syncAliasesFromServer() {
+  const tok = ashStoredToken();
+  if (!tok) return;
+  try {
+    const res = await fetch('/ash/aliases', { headers: { Authorization: `Bearer ${tok}` }, cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const list = data?.aliases && typeof data.aliases === 'object' && !Array.isArray(data.aliases) ? data.aliases : {};
+    let changed = false;
+    const favs = new Map(favouritePlaces.map((p) => [placeKey(p), p]));
+    for (const [alias, entry] of Object.entries(list)) {
+      const lat = Number(entry?.lat), lon = Number(entry?.lon);
+      if (!isFinite(lat) || !isFinite(lon)) continue;
+      const fav = favs.get(placeKey({ lat, lon }));
+      if (!fav) continue;
+      const before = fav.aliases || [];
+      const merged = normalizeAliases([...before, alias]);
+      if (merged.length !== before.length || merged.some((a, i) => a !== before[i])) {
+        fav.aliases = merged;
+        changed = true;
+      }
+    }
+    if (changed) {
+      saveStoredPlaces(FAVOURITES_KEY, favouritePlaces);
+      if (listMode === 'favorites') renderFavoritesOnly();
+      else if (listMode === 'suggest') showSuggestions();
+    }
+  } catch { /* offline/session-only */ }
+}
+async function syncAliasesToServer() {
+  const tok = ashStoredToken();
+  if (!tok) return;
+  try {
+    const res = await fetch('/ash/aliases', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+      body: JSON.stringify({ aliases: ashAliasesPayload() }),
+    });
+    if (res.status === 401) {
+      try { localStorage.removeItem(ASH_TOKEN_KEY); } catch { /* storage blocked */ }
+      setSearchStatus('Ash token rejected — enter it again when asking Ash.');
+    } else if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const j = await res.json(); if (j?.error) msg = j.error; } catch { /* not JSON */ }
+      setSearchStatus(`Alias sync failed: ${msg}`);
+    }
+  } catch { /* offline/session-only */ }
+}
 function ashContext() {
   // Only send real user coordinates; map center is just the last viewport and
   // would override Ash's Home Assistant location fallback.
@@ -2728,6 +2797,7 @@ async function init() {
   }
   els.searchInput = $('search-input');
   loadSearchData();
+  void syncAliasesFromServer();
   updateSearchModeUi();
   loadAudioPrefs();
   applyAudioButtons();
