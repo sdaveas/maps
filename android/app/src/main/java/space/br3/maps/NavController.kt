@@ -327,14 +327,18 @@ class NavController(
             fix = fix?.let { LatLon(it.lat, it.lon) },
             aliases = Prefs.aliases(carContext),
             mode = mode,
-            lang = Prefs.lang(carContext),
+            lang = ASH_REPLY_LANG,
             dest = dest,
             routeActive = route != null && !arrived,
             navigating = active,
             theme = if (carContext.isDarkMode) "dark" else "light",
             userText = text,
         )
-        val body = AshCore.buildCommandBody(Prefs.ashSessionId(carContext), text, contextJson)
+        val body = AshCore.buildCommandBody(
+            Prefs.ashSessionId(carContext),
+            "$text\n\n$ASH_ENGLISH_REPLY",
+            contextJson,
+        )
         ashClient.start(Prefs.serverUrl(carContext), token, body, AshCall(seq))
     }
 
@@ -1384,6 +1388,8 @@ class NavController(
         const val COVERAGE_ERROR = "Start or destination is outside Greece coverage (19.0–30.0°E, 34.5–42.0°N)."
         const val ASH_TOKEN_REJECTED = "Ash token rejected — update it in SetupActivity on the phone"
         const val ASH_BUSY = "Ash is busy — try again"
+        const val ASH_REPLY_LANG = "en-US"
+        const val ASH_ENGLISH_REPLY = "Reply in English."
         const val MIC_PERMISSION_MESSAGE = "Tap Grant while parked to allow voice."
         const val SEARCH_EMPTY_MESSAGE = "No recent destinations. Send a search from SetupActivity on the phone."
         private const val EXTRA_PERMS = "perms"
