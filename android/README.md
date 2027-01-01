@@ -61,22 +61,32 @@ Signing precedence: environment variables `MAPS_KEYSTORE_FILE`,
 Without a signing config, `assembleDebug` still works and `bundleRelease`
 produces an unsigned bundle that is not uploadable.
 
-## Release and Play updates
+## Release and car updates
 
 ```bash
 ./scripts/release.sh
 ```
 
 `scripts/release.sh` increments `VERSION_CODE` in `version.properties`, builds
-the AAB, and restores the version file if the build fails. Use it for every
-Play upload; never lower `VERSION_CODE`. `MAPS_VERSION_CODE` /
-`MAPS_VERSION_NAME` are for local non-Play builds only.
+the AAB, and restores the version file if the build fails. Never lower
+`VERSION_CODE`. `MAPS_VERSION_CODE` / `MAPS_VERSION_NAME` are for local
+non-Play builds only.
+
+Primary real-car path is **AARE** (`net.prototux.aare`), an open-source
+Android Auto phone-side host that runs Car App Library apps without a Play
+install mark. The release `HostValidator` in `MapsCarAppService` allowlists
+AARE's release signing certificate. Build a signed APK with the same key and
+`adb install -r` it on the phone; AARE picks up the new version on next
+launch. AARE's **Preview car screen** tests the host without a car. Factory
+head units may need AARE's Google AA certificate download.
+
+Fallback (Google Android Auto via Play internal testing):
 
 1. Upload `app/build/outputs/bundle/release/app-release.aab` to the same Play
    Console app (`space.br3.maps`) -> **Internal testing**.
 2. Roll out to internal testers, install/update from Play on the phone.
-3. Real cars only load Play-installed car apps. A debug APK sideloaded via adb
-   works only in the DHU.
+3. Google AA only loads Play-installed car apps. A debug APK sideloaded via adb
+   works in the DHU and AARE, not in Google AA.
 
 ## What works in M0
 

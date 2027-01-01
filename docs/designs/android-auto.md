@@ -7,7 +7,8 @@ the car host only launches native apps built with the Android for Cars App
 Library (or the Google Maps SDK). We want the same private maps stack in the
 car: MapLibre-rendered Greece PMTiles, Valhalla routing, turn-by-turn
 navigation, Ask Ash, and server TTS, without exposing the server publicly and
-without paying per update after the one-time Google Play registration.
+without Google Play fees or an account (AARE is the primary real-car host;
+Play internal testing is only a fallback).
 
 The app is built on the MacBook because the Android SDK, Desktop Head Unit
 (DHU), and a USB-connected phone live there. The server only needs small,
@@ -294,10 +295,18 @@ maps.br3.space (homelab/hosts/server/Caddyfile is deployed source of truth)
   secrets (outside git, path chosen before M4); losing it is recoverable via
   Play Console upload-key reset but should be avoided. Play signing re-signs
   installs; package ID and keystore never change. Internal app sharing is
-  only for one-off links (60-day expiry). Real cars only load Play-installed
-  car apps; sideloaded debug APKs work only in DHU. Play Console account
-  ownership and whether `space.br3.maps` is already registered are the M4
-  prerequisite (one-time $25 if no account).
+  only for one-off links (60-day expiry). Primary real-car path is **AARE**
+  (`net.prototux.aare`), an open-source Android Auto phone-side host that
+  hosts Car App Library apps itself: a normally installed self-built APK
+  works with no Play install mark, account, or fee. Release `HostValidator`
+  must allow AARE's release signing certificate (plain lowercase SHA-256 hex,
+  colons stripped: `63ef0de1db2c09bb7fb25ce7ea4adc3538af423b885278b59df2889c7f18286f`,
+  AARE v1.6.0 release key; verify in the "Unrecognized host" log if AARE
+  changes keys); debug builds already allow all hosts for AARE Preview.
+  Fallback is Google Android Auto via Play internal testing: Google AA only
+  loads Play-installed car-screen apps; Play Console ownership and whether
+  `space.br3.maps` is already registered are the fallback prerequisite
+  (one-time $25 if no account).
 - **Testing:** JVM unit tests under `android/app/src/test` cover polyline6
   (same cases as `web/check.mjs`), route building, projection, off-route
   counter, arrival, reroute throttle, and audio-state/chunking logic. DHU with
@@ -307,8 +316,10 @@ maps.br3.space (homelab/hosts/server/Caddyfile is deployed source of truth)
   space.br3.maps/.MapsCarAppService AUTO_DRIVE` verifies auto-drive callback.
   Real GPS, microphone, and real-car projection are checked on the phone/car
   at M4 (DHU can simulate mic with its `mic begin` command for M3 UI). Debug
-  host validator allows DHU; the release host validator is only exercised in
-  the Play-installed build.
+  host validator allows DHU and all hosts; the release host validator
+  allowlists the Google sample array plus AARE (`net.prototux.aare`). AARE's
+  Preview car screen on the phone tests the AARE host without a car; M4
+  verifies on the real car.
 - **MacBook workflow:** develop on the server, commit to
   `github.com/sdaveas/maps`, pull on the MacBook, build there. The
   `android/` project is self-contained; no generated files cross machines.
@@ -339,8 +350,11 @@ maps.br3.space (homelab/hosts/server/Caddyfile is deployed source of truth)
    `MapWithContentTemplate` + `ListTemplate`.
 4. **M3 voice:** `/stt` service with multilingual Whisper, `CarAudioRecord`
    capture with silence stop, Ask Ash voice action.
-5. **M4 real car:** Play Console internal testing upload, install on phone,
-   verify projected app in the car, then routine updates by release script.
+5. **M4 real car (AARE primary):** add AARE to the release host validator;
+   install the signed APK normally on the phone, host it with AARE (trust the
+   car certificate, AA key extraction if the head unit requires it), verify
+   projection, navigation, TTS and Ash in the car. Play Console internal
+   testing stays as the fallback.
 
 ## Alternatives
 
@@ -357,10 +371,22 @@ maps.br3.space (homelab/hosts/server/Caddyfile is deployed source of truth)
   rejected. **VirtualDisplay + Presentation** is the documented Car App
   Library path, reuses the public `MapView`, measured around 35 fps in the
   same test, and is what M0 uses.
-- **Sideload APK onto the real car / AAAD or unknown-sources browser hacks:**
-  the AA launcher only lists Play-installed car-screen apps; unknown sources
-  covers media apps only. Debug sideload is retained for DHU only. Rejected
-  for production.
+- **AARE (`net.prototux.aare`) as the real-car host (accepted, primary):**
+  open-source replacement for the phone side of Android Auto; hosts Car App
+  Library apps itself, so a normally installed self-built APK runs without a
+  Play install mark, account, or fee. Release `HostValidator` must allow AARE's
+  signing certificate. Costs: head-unit compatibility varies (factory units
+  usually need AARE's Google AA certificate download), AARE becomes the
+  projection host on the phone, and car audio/TTS routing needs AARE's
+  screen-capture or Shizuku setup. Play internal testing remains the fallback.
+- **UnknownAuto (installer-attribution hack via Shizuku):** installs a single
+  self-built APK recording `com.android.vending` as installer so Google AA
+  accepts it; needs Shizuku after every update and is a Play-attribution
+  workaround Google can break. Rejected in favour of AARE.
+- **Sideload APK into Google's Android Auto / AAAD or unknown-sources browser
+  hacks:** Google AA only lists Play-installed car-screen apps; unknown sources
+  covers media apps only. Rejected for Google AA; AARE removes that check.
+  Debug sideload is retained for DHU and AARE Preview.
 - **Play internal app sharing as the routine update path:** free and instant
   but each build has a new link that expires after 60 days, so every update
   means re-sharing and re-installing. Rejected as routine; keep for one-off
@@ -436,7 +462,9 @@ android/
 - `MapsCarAppService` is exported with the `CarAppService` action and
   `NAVIGATION` category, label/icon, `minCarApiLevel` 7 metadata.
   `createHostValidator`: debug returns `HostValidator.ALLOW_ALL_HOSTS_VALIDATOR`;
-  release returns `HostValidator.Builder(this).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build()`.
+  release builds `HostValidator.Builder(this).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).addAllowedHost("net.prototux.aare", "<AARE release cert SHA-256 hex, lowercase, no colons>").build()`
+  (digest value in the Updates/release section; the library compares against
+  colon-less lowercase hex even though `addAllowedHost` javadoc shows colons).
 - `<meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc"/>`
   in `<application>`; `res/xml/automotive_app_desc.xml` contains
   `<automotiveApp><uses name="template"/></automotiveApp>`.
@@ -519,9 +547,18 @@ state changes. `CarMapSurface`:
 
 ### Update routine (after M4)
 
+Primary (AARE):
 1. Commit changes on the MacBook.
-2. Run `android/scripts/release.sh` (increments versionCode, builds signed AAB).
-3. Play Console -> same app -> Internal testing -> create release -> upload
+2. Run `android/scripts/release.sh` (increments versionCode, builds signed
+   AAB) and produce an APK with the same key/version (`./gradlew
+   assembleRelease`), or use the APK from the release build.
+3. `adb install -r` the release APK on the phone (same signing key, higher
+   versionCode). AARE needs no Shizuku or installer trick for updates.
+4. Car picks up the new version on next launch; settings and Ash token persist.
+
+Fallback (Google Android Auto, Play internal testing):
+1. Run `android/scripts/release.sh` (signed AAB).
+2. Play Console -> same app -> Internal testing -> create release -> upload
    AAB -> roll out to internal testers.
-4. Phone updates via Play Store; car picks up the new version on next launch.
+3. Phone updates via Play Store; car picks up the new version on next launch.
    No new fee, no reinstall; settings and Ash token persist.
