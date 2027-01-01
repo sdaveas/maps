@@ -19,6 +19,8 @@ services:
         condition: service_started
       tts:
         condition: service_started
+      stt:
+        condition: service_started
 
   valhalla:
     image: ghcr.io/valhalla/valhalla-scripted:3.9.3@sha256:d438516425e785442562852d2f38d048478b6895bb15850491b81332f85bc4be
@@ -105,6 +107,28 @@ services:
       timeout: 10s
       retries: 3
       start_period: 120s
+
+  # Voice Ask Ash STT (whisper.cpp multilingual small); expects ASH_TOKEN.
+  stt:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.stt
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1500m
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    environment:
+      ASH_TOKEN: ${ASH_TOKEN:-}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/health', timeout=5)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
   # One-shot tile fetcher: docker compose --profile data run --rm maps-data
   maps-data:

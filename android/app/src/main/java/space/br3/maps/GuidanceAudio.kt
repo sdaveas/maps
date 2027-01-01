@@ -39,6 +39,33 @@ class GuidanceAudio(private val context: Context) {
             .setOnAudioFocusChangeListener { }
             .build()
 
+    private val voiceFocusRequest: AudioFocusRequest =
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener { }
+            .build()
+
+    @Volatile private var voiceFocusHeld = false
+
+    /** Cancel TTS and take transient focus before the car microphone opens. */
+    fun beginVoiceCapture() {
+        cancelSpeech()
+        abandonFocus()
+        synchronized(focusLock) {
+            if (voiceFocusHeld) return
+            voiceFocusHeld = audioManager.requestAudioFocus(voiceFocusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            if (!voiceFocusHeld) Log.i(TAG, "mic audio focus denied; recording anyway")
+        }
+    }
+
+    fun endVoiceCapture() {
+        synchronized(focusLock) {
+            if (!voiceFocusHeld) return
+            try { audioManager.abandonAudioFocusRequest(voiceFocusRequest) } catch (_: Exception) {}
+            voiceFocusHeld = false
+        }
+    }
+
     fun cycleState(): Pair<AudioState, AudioState> {
         val prev = state
         val next = prev.next()
@@ -148,6 +175,7 @@ class GuidanceAudio(private val context: Context) {
         if (t != null) try { t.release() } catch (_: Exception) {}
         // Drop any queued playback by invalidating; ping loops see seq mismatch? stop playback tracks.
         abandonFocus()
+        endVoiceCapture()
     }
 
     fun release() {

@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.car.app.Session
+import androidx.car.app.media.CarAudioRecord
 import androidx.car.app.model.DateTimeWithZone
 import androidx.car.app.model.Distance
 import androidx.car.app.navigation.NavigationManager
@@ -28,6 +29,7 @@ class NavController(
     private val carContext = session.carContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val voiceExecutor = Executors.newSingleThreadExecutor()
     private val navManager: NavigationManager = carContext.getCarService(NavigationManager::class.java)
     private val mainExecutor = Executor { r -> mainHandler.post(r) }
 
@@ -56,6 +58,12 @@ class NavController(
         private set
     var permissionMessage: String? = null
         private set
+    var micPermissionNeeded: Boolean = false
+        private set
+    var micPermissionMessage: String? = null
+        private set
+    var voiceActive: Boolean = false
+        private set
     var hud: HudState? = null
         private set
     var lastFix: Fix? = null
@@ -81,6 +89,9 @@ class NavController(
     private var deferredStart: LatLon? = null
     private var deferredPreserve = false
     private var ashSeq = 0
+    private var voiceSeq = 0
+    private var voicePendingPermission = false
+    @Volatile private var activeRecord: CarAudioRecord? = null
     private var recenterRequested = false
     private var waitingForStartFix = false
     private var savedDest: PendingNav? = null
@@ -142,12 +153,127 @@ class NavController(
     }
 
     fun onAskAshAction() {
+        if (voiceActive) return
         val pending = Prefs.takePendingAsh(carContext)
         if (pending != null) {
             sendAsh(pending)
-        } else {
-            onShowMessage?.invoke("Ask Ash", ASK_EMPTY_MESSAGE)
+            return
         }
+        if (!hasMicPermission()) {
+            micPermissionNeeded = true
+            voicePendingPermission = true
+            micPermissionMessage = MIC_PERMISSION_MESSAGE
+            onChange?.invoke()
+            return
+        }
+        startVoiceCapture()
+    }
+
+    private fun hasMicPermission(): Boolean =
+        carContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun startVoiceCapture() {
+        if (destroyed || voiceActive) return
+        val seq = ++voiceSeq
+        voiceActive = true
+        micPermissionMessage = null
+        errorText = null
+        askAsh = AskAshUi(busy = true, status = "Listening…")
+        audio.beginVoiceCapture()
+        onChange?.invoke()
+        voiceExecutor.execute {
+            val pcm = java.io.ByteArrayOutputStream()
+            var failure: String? = null
+            try {
+                val record = CarAudioRecord.create(carContext)
+                activeRecord = record
+                record.startRecording()
+                Log.i(TAG, "voice capture started")
+                val gate = VoiceCore.SilenceGate()
+                val buf = ByteArray(CarAudioRecord.AUDIO_CONTENT_BUFFER_SIZE)
+                while (!destroyed && seq == voiceSeq) {
+                    val n = record.read(buf, 0, buf.size)
+                    if (n <= 0) break
+                    pcm.write(buf, 0, n)
+                    if (gate.feed(buf, n) || pcm.size() >= VoiceCore.MAX_PCM_BYTES) break
+                }
+                Log.i(TAG, "voice capture stopped bytes=${pcm.size()} ms=${gate.recordedMs}")
+            } catch (e: Exception) {
+                failure = "Microphone unavailable"
+                Log.w(TAG, "voice capture failed: ${e.message}")
+            } finally {
+                val record = activeRecord
+                activeRecord = null
+                if (record != null) try { record.stopRecording() } catch (_: Exception) {}
+                audio.endVoiceCapture()
+            }
+            if (destroyed || seq != voiceSeq) return@execute
+            val raw = pcm.toByteArray()
+            val err = failure
+            if (err != null) {
+                mainHandler.post { if (!destroyed && seq == voiceSeq) finishVoiceError(err) }
+                return@execute
+            }
+            if (raw.size < VoiceCore.MIN_PCM_BYTES) {
+                mainHandler.post { if (!destroyed && seq == voiceSeq) finishVoiceError("No speech recognized. Try again.") }
+                return@execute
+            }
+            mainHandler.post {
+                if (!destroyed && seq == voiceSeq) {
+                    askAsh = AskAshUi(busy = true, status = "Transcribing…")
+                    onChange?.invoke()
+                }
+            }
+            val base = Prefs.serverUrl(carContext)
+            val token = Prefs.ashToken(carContext)
+            val wav = TtsWav.buildWav(VoiceCore.SAMPLE_RATE, 1, 16, raw)
+            val outcome = Net.transcribe(base, token, wav, VoiceCore.langHeader(Prefs.lang(carContext)))
+            mainHandler.post {
+                if (destroyed || seq != voiceSeq) return@post
+                voiceActive = false
+                when (outcome) {
+                    is TranscribeOutcome.Ok -> {
+                        val text = outcome.result.text.trim()
+                        if (text.isEmpty()) {
+                            finishVoiceError("No speech recognized. Try again.")
+                        } else {
+                            Log.i(TAG, "voice transcribed chars=${text.length} lang=${outcome.result.language}")
+                            sendAsh(text)
+                        }
+                    }
+                    is TranscribeOutcome.HttpError -> {
+                        if (outcome.code == 401) {
+                            handleAshHttpError(ashSeq, 401, "")
+                        } else {
+                            finishVoiceError(sttErrorMessage(outcome))
+                        }
+                    }
+                    is TranscribeOutcome.NetworkError -> finishVoiceError(outcome.message)
+                }
+            }
+        }
+    }
+
+    private fun sttErrorMessage(error: TranscribeOutcome.HttpError): String = when (error.code) {
+        413 -> "Recording too long. Try again."
+        503 -> "Speech recognition is unavailable."
+        400 -> error.message?.takeIf { it.isNotBlank() } ?: "Speech recognition failed."
+        else -> error.message?.takeIf { it.isNotBlank() } ?: "Speech recognition failed (HTTP ${error.code})."
+    }
+
+    private fun finishVoiceError(message: String) {
+        voiceActive = false
+        askAsh = AskAshUi(busy = false, error = message)
+        onChange?.invoke()
+    }
+
+    private fun cancelVoice() {
+        voiceSeq++
+        voiceActive = false
+        val record = activeRecord
+        activeRecord = null
+        if (record != null) try { record.stopRecording() } catch (_: Exception) {}
+        audio.endVoiceCapture()
     }
 
     fun onSearchAction() {
@@ -187,6 +313,7 @@ class NavController(
         val text = rawText.trim()
         if (text.isEmpty() || destroyed) return
         val token = Prefs.ashToken(carContext)
+        if (voiceActive) cancelVoice()
         val seq = ++ashSeq
         ashClient.cancel()
         askAsh = AskAshUi(busy = true, status = "Asking Ash…")
@@ -709,6 +836,7 @@ class NavController(
     }
 
     private fun handleCue() {
+        if (voiceActive) return
         val r = route ?: return
         val action = NavCore.evaluateCue(r, maneuverIdx, currentDist, prefetched, spoken)
         action.prefetchText?.let { audio.prefetch(it) }
@@ -824,6 +952,7 @@ class NavController(
         if (destroyed) return
         val wasActive = active || managerStarted
         Log.i(TAG, "stop navigation")
+        if (voiceActive) cancelVoice()
         active = false
         arrived = false
         preview = false
@@ -932,6 +1061,9 @@ class NavController(
         if (Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission()) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
+        if ((micPermissionNeeded || voicePendingPermission) && !hasMicPermission()) {
+            perms.add(Manifest.permission.RECORD_AUDIO)
+        }
         if (perms.isEmpty()) {
             onPermissionResult()
             return
@@ -965,6 +1097,7 @@ class NavController(
     }
 
     private fun onPermissionResult() {
+        var handled = false
         if (LocationHub.hasPermission(carContext)) {
             permissionNeeded = false
             permissionMessage = null
@@ -977,20 +1110,36 @@ class NavController(
                 deferredStart = null
                 deferredPreserve = false
                 planWithDest(d, deferredFromPrefs, deferredStartValue, deferredPreserveValue)
-                return
-            }
-            if (recenterRequested) {
+                handled = true
+            } else if (recenterRequested) {
                 recenterRequested = false
                 recenter()
-                return
+                handled = true
             }
-            onChange?.invoke()
-        } else {
+        } else if (permissionNeeded || deferredDest != null) {
             permissionNeeded = true
             permissionMessage = "Location permission denied. Navigation cannot start; tap Grant while parked."
             Log.i(TAG, "location permission denied")
-            onChange?.invoke()
         }
+        val voicePending = voicePendingPermission
+        if (hasMicPermission()) {
+            micPermissionNeeded = false
+            micPermissionMessage = null
+            if (voicePending) {
+                voicePendingPermission = false
+                if (!handled) {
+                    Log.i(TAG, "microphone permission granted")
+                    startVoiceCapture()
+                    return
+                }
+            }
+        } else if (voicePending) {
+            voicePendingPermission = false
+            micPermissionNeeded = true
+            micPermissionMessage = MIC_PERMISSION_MESSAGE
+            Log.i(TAG, "microphone permission denied")
+        }
+        if (!handled) onChange?.invoke()
     }
 
     private fun hasNotificationPermission(): Boolean =
@@ -1167,6 +1316,7 @@ class NavController(
     fun idleInfoText(): String {
         errorText?.let { return it }
         permissionMessage?.let { return it }
+        micPermissionMessage?.let { return it }
         statusLine?.let { return it }
         if (routeInFlight) return "Finding route…"
         val p = Prefs.pendingNav(carContext)
@@ -1181,6 +1331,7 @@ class NavController(
         hud?.let { if (it.subtitle.isNotBlank()) parts.add(it.subtitle) }
         if (rerouting) parts.add("Off route — rerouting…")
         errorText?.let { parts.add(it) }
+        micPermissionMessage?.let { parts.add(it) }
         audioNotice?.let { parts.add(it) }
         if (active) parts.add("Audio: ${audio.state.label}")
         if (detached && active) parts.add("Follow paused — Recenter to resume")
@@ -1196,6 +1347,7 @@ class NavController(
         dest?.let { parts.add(it.label) }
         errorText?.let { parts.add(it) }
         permissionMessage?.let { parts.add(it) }
+        micPermissionMessage?.let { parts.add(it) }
         return parts.joinToString(" · ")
     }
 
@@ -1207,10 +1359,12 @@ class NavController(
         Log.i(TAG, "destroy session controller")
         requestSeq++
         ashSeq++
+        cancelVoice()
         waitingForStartFix = false
         mainHandler.removeCallbacksAndMessages(null)
         ashClient.close()
         aliasExecutor.shutdownNow()
+        voiceExecutor.shutdownNow()
         stopAutoDrive()
         audio.release()
         NavigationForegroundService.stop(carContext)
@@ -1230,7 +1384,7 @@ class NavController(
         const val COVERAGE_ERROR = "Start or destination is outside Greece coverage (19.0–30.0°E, 34.5–42.0°N)."
         const val ASH_TOKEN_REJECTED = "Ash token rejected — update it in SetupActivity on the phone"
         const val ASH_BUSY = "Ash is busy — try again"
-        const val ASK_EMPTY_MESSAGE = "Send a message from SetupActivity on the phone (voice arrives in M3)"
+        const val MIC_PERMISSION_MESSAGE = "Tap Grant while parked to allow voice."
         const val SEARCH_EMPTY_MESSAGE = "No recent destinations. Send a search from SetupActivity on the phone."
         private const val EXTRA_PERMS = "perms"
     }

@@ -1,0 +1,38 @@
+FROM debian:bookworm-slim AS whisper-build
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN git clone --depth 1 --branch v1.8.4 https://github.com/ggml-org/whisper.cpp /src
+RUN cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release \
+      -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
+ && cmake --build /build --target whisper-cli -j"$(nproc)"
+
+FROM python:3.13-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgomp1 ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=whisper-build /build/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper-build /build/src/libwhisper.so* /usr/local/lib/
+COPY --from=whisper-build /build/ggml/src/libggml*.so* /usr/local/lib/
+RUN ldconfig
+
+ADD https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin /models/ggml-small.bin
+RUN echo "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b  /models/ggml-small.bin" | sha256sum -c -
+
+RUN echo 'maps:x:10001:10001:maps:/tmp:/usr/sbin/nologin' >> /etc/passwd
+COPY stt/stt.py /app/maps-stt.py
+
+ENV STT_HOST=0.0.0.0 \
+    STT_PORT=8085 \
+    STT_WHISPER_BIN=/usr/local/bin/whisper-cli \
+    STT_MODEL=/models/ggml-small.bin \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+USER 10001:10001
+EXPOSE 8085
+ENTRYPOINT ["python3", "/app/maps-stt.py"]

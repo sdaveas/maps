@@ -18,6 +18,9 @@
 	handle_path /tts/* {
 		reverse_proxy tts:8084
 	}
+	handle_path /stt/* {
+		reverse_proxy stt:8085
+	}
 	handle_path /tiles/* {
 		root * /var/lib/maps/tiles
 		@pmtiles path /greece-*.pmtiles
