@@ -32,8 +32,13 @@ class NavController(
     private val mainExecutor = Executor { r -> mainHandler.post(r) }
 
     val audio = GuidanceAudio(carContext)
+    private val ashClient = AshClient()
+    private val aliasExecutor = Executors.newSingleThreadExecutor()
     var onChange: (() -> Unit)? = null
     var onShowMessage: ((String, String) -> Unit)? = null
+    var onOpenPlaces: ((String, List<Place>) -> Unit)? = null
+    var askAsh: AskAshUi = AskAshUi()
+        private set
 
     var route: Route? = null
         private set
@@ -73,6 +78,9 @@ class NavController(
     private var cueFallback: String? = null
     private var deferredDest: PendingNav? = null
     private var deferredFromPrefs = false
+    private var deferredStart: LatLon? = null
+    private var deferredPreserve = false
+    private var ashSeq = 0
     private var recenterRequested = false
     private var waitingForStartFix = false
     private var savedDest: PendingNav? = null
@@ -95,9 +103,245 @@ class NavController(
     }
 
     fun onSessionStarted(intent: Intent?) {
-        if (handleCarIntent(intent)) return
-        val pending = Prefs.pendingNav(carContext) ?: return
-        planWithDest(pending, fromPrefs = true)
+        refreshAliases()
+        val pendingSearch = Prefs.takePendingSearch(carContext)
+        val pendingAsh = Prefs.takePendingAsh(carContext)
+        if (!handleCarIntent(intent)) {
+            val pending = Prefs.pendingNav(carContext)
+            if (pending != null) planWithDest(pending, fromPrefs = true)
+        }
+        // Screen pushes from onCreateScreen happen before the root screen is on the stack;
+        // defer until the host has attached MapsScreen.
+        if (pendingSearch != null || pendingAsh != null) {
+            mainHandler.post {
+                if (destroyed) return@post
+                if (pendingSearch != null) {
+                    onOpenPlaces?.invoke("Search: ${pendingSearch.query}", pendingSearch.places)
+                }
+                if (pendingAsh != null) sendAsh(pendingAsh)
+            }
+        }
+    }
+
+    private fun refreshAliases() {
+        val token = Prefs.ashToken(carContext)
+        if (token.isBlank()) return
+        val base = Prefs.serverUrl(carContext)
+        aliasExecutor.execute {
+            val fetched = try {
+                Net.fetchAliases(base, token)
+            } catch (_: Exception) {
+                null
+            } ?: return@execute
+            mainHandler.post {
+                if (destroyed) return@post
+                Prefs.setAliases(carContext, fetched)
+                onChange?.invoke()
+            }
+        }
+    }
+
+    fun onAskAshAction() {
+        val pending = Prefs.takePendingAsh(carContext)
+        if (pending != null) {
+            sendAsh(pending)
+        } else {
+            onShowMessage?.invoke("Ask Ash", ASK_EMPTY_MESSAGE)
+        }
+    }
+
+    fun onSearchAction() {
+        val pending = Prefs.takePendingSearch(carContext)
+        if (pending != null) {
+            onOpenPlaces?.invoke("Search: ${pending.query}", pending.places)
+            return
+        }
+        val recents = Prefs.recents(carContext)
+        if (recents.isNotEmpty()) {
+            onOpenPlaces?.invoke("Recent destinations", recents)
+            return
+        }
+        onShowMessage?.invoke("Search", SEARCH_EMPTY_MESSAGE)
+    }
+
+    /** Selecting a search/recent/show_places result: preview when idle, keep guidance while navigating. */
+    fun choosePlace(place: Place) {
+        val wasActive = active
+        val pending = PendingNav(place.lat, place.lon, place.label, mode, autoStart = wasActive)
+        planWithDest(pending, fromPrefs = false, preserveGuidance = wasActive)
+    }
+
+    fun ashDisplayText(): String? {
+        val ui = askAsh
+        ui.error?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val reply = ui.reply.trim()
+        if (reply.isNotEmpty()) return reply
+        ui.status?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        return if (ui.busy) "Asking Ash…" else null
+    }
+
+    private fun currentFixForContext(): Fix? =
+        lastFix ?: LocationHub.recentFix(carContext)
+
+    private fun sendAsh(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty() || destroyed) return
+        val token = Prefs.ashToken(carContext)
+        val seq = ++ashSeq
+        ashClient.cancel()
+        askAsh = AskAshUi(busy = true, status = "Asking Ash…")
+        onChange?.invoke()
+        if (token.isBlank()) {
+            handleAshHttpError(seq, 401, "")
+            return
+        }
+        val fix = currentFixForContext()
+        val contextJson = AshCore.buildContext(
+            fix = fix?.let { LatLon(it.lat, it.lon) },
+            aliases = Prefs.aliases(carContext),
+            mode = mode,
+            lang = Prefs.lang(carContext),
+            dest = dest,
+            routeActive = route != null && !arrived,
+            navigating = active,
+            theme = if (carContext.isDarkMode) "dark" else "light",
+            userText = text,
+        )
+        val body = AshCore.buildCommandBody(Prefs.ashSessionId(carContext), text, contextJson)
+        ashClient.start(Prefs.serverUrl(carContext), token, body, AshCall(seq))
+    }
+
+    private fun ashOnMain(seq: Int, block: () -> Unit) {
+        mainHandler.post {
+            if (destroyed || seq != ashSeq) return@post
+            block()
+        }
+    }
+
+    private fun handleAshHttpError(seq: Int, code: Int, message: String) {
+        if (code == 401) {
+            Prefs.setAshToken(carContext, "")
+            askAsh = AskAshUi(busy = false, error = ASH_TOKEN_REJECTED)
+            Log.i(TAG, "ash token rejected (401); token cleared")
+        } else if (code == 409 || code == 429) {
+            askAsh = askAsh.copy(busy = false, status = null, error = ASH_BUSY)
+        } else {
+            askAsh = askAsh.copy(busy = false, status = null, error = message)
+        }
+        onChange?.invoke()
+    }
+
+    private inner class AshCall(private val seq: Int) : AshClient.Callback {
+        private var settled = false
+
+        override fun onStatus(text: String) {
+            ashOnMain(seq) {
+                if (settled) return@ashOnMain
+                if (text.isNotBlank()) askAsh = askAsh.copy(status = text)
+                onChange?.invoke()
+            }
+        }
+
+        override fun onDelta(text: String) {
+            ashOnMain(seq) {
+                if (settled) return@ashOnMain
+                askAsh = askAsh.copy(reply = askAsh.reply + text)
+                onChange?.invoke()
+            }
+        }
+
+        override fun onResult(event: AshEvent.Result) {
+            ashOnMain(seq) {
+                if (settled) return@ashOnMain
+                settled = true
+                val finalText = event.text.trim()
+                askAsh = AskAshUi(
+                    busy = false,
+                    status = null,
+                    reply = if (finalText.isNotEmpty()) event.text else askAsh.reply,
+                    error = null,
+                    finalText = finalText.takeIf { it.isNotEmpty() },
+                )
+                // Apply actions before speaking so a replan/stop's cancelSpeech does not drop the reply.
+                applyAshActions(event.actions)
+                if (finalText.isNotEmpty()) audio.speakAssistant(event.text)
+                onChange?.invoke()
+            }
+        }
+
+        override fun onErrorEvent(message: String) {
+            ashOnMain(seq) {
+                if (settled) return@ashOnMain
+                settled = true
+                askAsh = askAsh.copy(busy = false, status = null, error = message.ifBlank { "Ash failed." })
+                onChange?.invoke()
+            }
+        }
+
+        override fun onHttpError(code: Int, message: String) {
+            ashOnMain(seq) {
+                if (settled) return@ashOnMain
+                settled = true
+                handleAshHttpError(seq, code, message)
+            }
+        }
+
+        override fun onNetworkError(message: String) {
+            ashOnMain(seq) {
+                if (settled) return@ashOnMain
+                settled = true
+                askAsh = askAsh.copy(busy = false, status = null, error = message)
+                onChange?.invoke()
+            }
+        }
+
+        override fun onEnd() {
+            ashOnMain(seq) {
+                if (settled) return@ashOnMain
+                settled = true
+                if (askAsh.busy) {
+                    askAsh = askAsh.copy(busy = false, status = null, error = "Ash returned no reply.")
+                    onChange?.invoke()
+                }
+            }
+        }
+    }
+
+    private fun applyAshActions(actions: List<AshAction>) {
+        for (action in actions) {
+            when (action) {
+                is AshAction.SetMode -> applySetMode(action.mode)
+                is AshAction.ShowPlaces -> onOpenPlaces?.invoke("Places", action.places)
+                is AshAction.Navigate -> applyNavigate(action)
+            }
+        }
+    }
+
+    private fun applySetMode(newMode: TravelMode) {
+        if (newMode == mode) return
+        mode = newMode
+        val prevDest = dest
+        if (active) stopNavigation()
+        if (prevDest != null && currentStartFix() != null) {
+            val pending = PendingNav(prevDest.lat, prevDest.lon, prevDest.label, newMode, autoStart = false)
+            planWithDest(pending, fromPrefs = false)
+        } else {
+            onChange?.invoke()
+        }
+    }
+
+    private fun applyNavigate(action: AshAction.Navigate) {
+        val d = action.destination
+        val newMode = action.mode ?: mode
+        val start = action.start
+        val startOverride = if (start != null && Geo.inCoverage(start.lat, start.lon)) {
+            LatLon(start.lat, start.lon)
+        } else {
+            null
+        }
+        val wasActive = active
+        val pending = PendingNav(d.lat, d.lon, d.label, newMode, autoStart = wasActive)
+        planWithDest(pending, fromPrefs = false, startOverride = startOverride, preserveGuidance = wasActive)
     }
 
     fun handleCarIntent(intent: Intent?): Boolean {
@@ -156,7 +400,12 @@ class NavController(
         }
     }
 
-    private fun planWithDest(d: PendingNav, fromPrefs: Boolean) {
+    private fun planWithDest(
+        d: PendingNav,
+        fromPrefs: Boolean,
+        startOverride: LatLon? = null,
+        preserveGuidance: Boolean = false,
+    ) {
         dest = d
         mode = d.mode
         errorText = null
@@ -167,6 +416,8 @@ class NavController(
             permissionMessage = "Location permission is required to navigate to ${d.label}. Tap Grant while parked."
             deferredDest = d
             deferredFromPrefs = fromPrefs
+            deferredStart = startOverride
+            deferredPreserve = preserveGuidance
             Log.i(TAG, "location permission needed for ${d.label}")
             onChange?.invoke()
             return
@@ -174,9 +425,11 @@ class NavController(
         permissionNeeded = false
         permissionMessage = null
         deferredDest = null
-        val start = currentStartFix()
+        deferredStart = null
+        deferredPreserve = false
+        val start = startOverride?.let { Fix(it.lat, it.lon, 0.0) } ?: currentStartFix()
         if (start != null) {
-            planRoute(start, d, fromPrefs, isReroute = false)
+            planRoute(start, d, fromPrefs, isReroute = false, preserveGuidance = preserveGuidance)
         } else {
             if (waitingForStartFix) return
             waitingForStartFix = true
@@ -190,7 +443,7 @@ class NavController(
                         lastFix = fix
                         surface.setCarPosition(fix.lat, fix.lon)
                         statusLine = null
-                        planRoute(fix, d, fromPrefs, isReroute = false)
+                        planRoute(fix, d, fromPrefs, isReroute = false, preserveGuidance = preserveGuidance)
                     } else {
                         statusLine = null
                         errorText = "Could not get current location. Try again."
@@ -207,11 +460,19 @@ class NavController(
         return LocationHub.recentFix(carContext)
     }
 
-    private fun planRoute(fromFix: Fix, d: PendingNav, fromPrefs: Boolean, isReroute: Boolean) {
+    private fun planRoute(
+        fromFix: Fix,
+        d: PendingNav,
+        fromPrefs: Boolean,
+        isReroute: Boolean,
+        preserveGuidance: Boolean = false,
+    ) {
+        val keepGuidance = preserveGuidance && active
         if (!Geo.inCoverage(fromFix.lat, fromFix.lon) || !Geo.inCoverage(d.lat, d.lon)) {
             errorText = COVERAGE_ERROR
             statusLine = null
             if (!isReroute) {
+                endGuidanceIfNeeded()
                 route = null
                 active = false
                 preview = false
@@ -222,7 +483,16 @@ class NavController(
             return
         }
         if (!isReroute) {
-            resetForNewPlan()
+            if (keepGuidance) {
+                stopAutoDrive()
+                audio.cancelSpeech()
+                rerouting = false
+                offRouteCount = 0
+                detached = false
+                cueFallback = null
+            } else {
+                resetForNewPlan()
+            }
             dest = d
             mode = d.mode
             savedDest = d
@@ -262,6 +532,7 @@ class NavController(
                         }
                         onChange?.invoke()
                     } else {
+                        endGuidanceIfNeeded()
                         route = null
                         preview = false
                         active = false
@@ -284,6 +555,7 @@ class NavController(
                 rerouting = false
                 cueFallback = null
                 errorText = null
+                if (!isReroute) Prefs.addRecent(carContext, Place(d.lat, d.lon, d.label))
                 if (isReroute) {
                     audio.cancelSpeech()
                     refreshHud()
@@ -296,6 +568,22 @@ class NavController(
                         val fix = lastFix
                         if (fix != null && !detached) followPose(fix.lat, fix.lon, routeBearing(0), applyZoom = false)
                     }
+                    updateTripAndNotification()
+                    onChange?.invoke()
+                } else if (keepGuidance && active) {
+                    audio.cancelSpeech()
+                    surface.setRoute(r, m, false)
+                    surface.setDestination(d.lat, d.lon)
+                    val fix = currentStartFix()
+                    val lat = fix?.lat ?: r.coords.first().lat
+                    val lon = fix?.lon ?: r.coords.first().lon
+                    val proj = if (fix != null) NavCore.projectToRoute(r, fix.lat, fix.lon, 0.0, true) else null
+                    val rb = routeBearing(proj?.seg ?: 0)
+                    val gpsHeading = fix?.heading?.takeIf { fix.accuracy <= 50.0 && (fix.speed == null || fix.speed >= 0.5) }
+                    val h = NavCore.smoothHeading(gpsHeading ?: rb, null) ?: rb
+                    heading = h
+                    followPose(lat, lon, h, applyZoom = false)
+                    refreshHud()
                     updateTripAndNotification()
                     onChange?.invoke()
                 } else if (d.autoStart) {
@@ -316,6 +604,17 @@ class NavController(
 
     private var preview = false
     val isPreview: Boolean get() = preview && route != null && !active && !arrived
+
+    private fun endGuidanceIfNeeded() {
+        if (active || managerStarted) {
+            active = false
+            if (managerStarted) {
+                managerStarted = false
+                try { navManager.navigationEnded() } catch (_: Exception) {}
+            }
+            NavigationForegroundService.stop(carContext)
+        }
+    }
 
     private fun resetForNewPlan() {
         val hadGuidance = active
@@ -670,8 +969,12 @@ class NavController(
             Log.i(TAG, "location permission granted")
             val d = deferredDest
             if (d != null) {
+                val deferredStartValue = deferredStart
+                val deferredPreserveValue = deferredPreserve
                 deferredDest = null
-                planWithDest(d, deferredFromPrefs)
+                deferredStart = null
+                deferredPreserve = false
+                planWithDest(d, deferredFromPrefs, deferredStartValue, deferredPreserveValue)
                 return
             }
             if (recenterRequested) {
@@ -901,8 +1204,11 @@ class NavController(
         destroyed = true
         Log.i(TAG, "destroy session controller")
         requestSeq++
+        ashSeq++
         waitingForStartFix = false
         mainHandler.removeCallbacksAndMessages(null)
+        ashClient.close()
+        aliasExecutor.shutdownNow()
         stopAutoDrive()
         audio.release()
         NavigationForegroundService.stop(carContext)
@@ -920,6 +1226,10 @@ class NavController(
     companion object {
         const val TAG = "MapsNav"
         const val COVERAGE_ERROR = "Start or destination is outside Greece coverage (19.0–30.0°E, 34.5–42.0°N)."
+        const val ASH_TOKEN_REJECTED = "Ash token rejected — update it in SetupActivity on the phone"
+        const val ASH_BUSY = "Ash is busy — try again"
+        const val ASK_EMPTY_MESSAGE = "Send a message from SetupActivity on the phone (voice arrives in M3)"
+        const val SEARCH_EMPTY_MESSAGE = "No recent destinations. Send a search from SetupActivity on the phone."
         private const val EXTRA_PERMS = "perms"
     }
 }

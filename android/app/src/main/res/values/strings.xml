@@ -8,6 +8,9 @@
     <string name="setup_language_label">Ash language</string>
     <string name="setup_save">Save</string>
     <string name="setup_test">Test connection</string>
+    <string name="setup_ash_hint">Ask Ash message</string>
+    <string name="setup_search_hint">Search places</string>
+    <string name="setup_send">Send</string>
     <string name="setup_pending_none">Pending destination: none</string>
     <string name="setup_location_diagnostics">Location diagnostics</string>
     <string name="setup_instructions">Connect this phone to the car with Android Auto, keep Tailscale connected, then open br3 Maps on the car screen. Setup is only needed on the phone.</string>

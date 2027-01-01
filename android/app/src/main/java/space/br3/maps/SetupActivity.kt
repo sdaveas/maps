@@ -25,6 +25,10 @@ class SetupActivity : Activity() {
     private lateinit var diagnosticsButton: Button
     private lateinit var pendingView: TextView
     private lateinit var statusView: TextView
+    private lateinit var ashMessageInput: EditText
+    private lateinit var ashSendButton: Button
+    private lateinit var searchQueryInput: EditText
+    private lateinit var searchSendButton: Button
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
@@ -40,6 +44,10 @@ class SetupActivity : Activity() {
         diagnosticsButton = findViewById(R.id.location_diagnostics)
         pendingView = findViewById(R.id.pending_destination)
         statusView = findViewById(R.id.status)
+        ashMessageInput = findViewById(R.id.ash_message)
+        ashSendButton = findViewById(R.id.ash_send)
+        searchQueryInput = findViewById(R.id.search_query)
+        searchSendButton = findViewById(R.id.search_send)
 
         serverUrlInput.setText(Prefs.serverUrl(this))
         tokenInput.setText(Prefs.ashToken(this))
@@ -55,6 +63,8 @@ class SetupActivity : Activity() {
 
         findViewById<Button>(R.id.save_button).setOnClickListener { save() }
         testButton.setOnClickListener { runTest() }
+        ashSendButton.setOnClickListener { sendAshMessage() }
+        searchSendButton.setOnClickListener { sendSearch() }
         diagnosticsButton.setOnClickListener {
             statusView.text = LocationHub.lastKnownSummary(this)
         }
@@ -82,11 +92,69 @@ class SetupActivity : Activity() {
     }
 
     private fun refreshPending() {
+        val lines = ArrayList<String>()
         val p = Prefs.pendingNav(this)
-        pendingView.text = if (p == null) {
-            getString(R.string.setup_pending_none)
-        } else {
-            "Pending destination: ${p.label} (${p.mode.label}, ${if (p.autoStart) "starts guidance" else "route preview"})"
+        lines.add(
+            if (p == null) {
+                "Pending destination: none"
+            } else {
+                "Pending destination: ${p.label} (${p.mode.label}, ${if (p.autoStart) "starts guidance" else "route preview"})"
+            }
+        )
+        val search = Prefs.pendingSearch(this)
+        lines.add(
+            if (search == null) {
+                "Pending search: none"
+            } else {
+                "Pending search: \"${search.query}\" (${search.places.size} result${if (search.places.size == 1) "" else "s"})"
+            }
+        )
+        val ash = Prefs.pendingAsh(this)
+        lines.add(if (ash == null) "Pending Ask Ash: none" else "Pending Ask Ash: ${ash.take(80)}")
+        pendingView.text = lines.joinToString("\n")
+    }
+
+    private fun sendAshMessage() {
+        val text = ashMessageInput.text.toString().trim()
+        if (text.isEmpty()) {
+            statusView.text = "Enter an Ask Ash message"
+            return
+        }
+        Prefs.savePendingAsh(this, text)
+        ashMessageInput.setText("")
+        refreshPending()
+        statusView.text = "Pending Ask Ash message saved. Open br3 Maps in the car."
+    }
+
+    private fun sendSearch() {
+        val query = searchQueryInput.text.toString().trim()
+        if (query.isEmpty()) {
+            statusView.text = "Enter a search query"
+            return
+        }
+        val base = Prefs.serverUrl(this)
+        searchSendButton.isEnabled = false
+        statusView.text = "Searching for \"$query\"…"
+        executor.execute {
+            val places = try {
+                Net.searchPlaces(base, query, 5)
+            } catch (e: Exception) {
+                null
+            }
+            mainHandler.post {
+                if (isDestroyed) return@post
+                searchSendButton.isEnabled = true
+                if (places == null) {
+                    statusView.text = "Search failed. Try again."
+                } else if (places.isEmpty()) {
+                    statusView.text = "No places found inside Greece coverage for \"$query\"."
+                } else {
+                    Prefs.savePendingSearch(this, PendingSearch(query, places.take(5)))
+                    searchQueryInput.setText("")
+                    refreshPending()
+                    statusView.text = "Pending search saved: ${places.size} result${if (places.size == 1) "" else "s"} for \"$query\". Open br3 Maps in the car."
+                }
+            }
         }
     }
 
@@ -153,6 +221,8 @@ class SetupActivity : Activity() {
             statusView.text = invalidUrlMessage()
             return
         }
+        val token = tokenInput.text.toString().trim()
+        val sessionId = Prefs.ashSessionId(this)
         testButton.isEnabled = false
         statusView.text = "Testing…"
         executor.execute {
@@ -170,7 +240,20 @@ class SetupActivity : Activity() {
                 } else {
                     "Ash gateway: HTTP $healthCode"
                 }
-                "$tilesMessage\n$healthMessage\nToken not validated in this build."
+                val tokenMessage = try {
+                    val resp = Net.postJson(base, "/ash/command", token, AshCore.buildPingBody(sessionId))
+                    when {
+                        resp.code == 401 -> "Token: invalid (HTTP 401)"
+                        resp.code in 200..299 -> "Token: valid"
+                        else -> {
+                            val detail = Net.errorText(resp.body, resp.body?.trim()?.take(160).orEmpty())
+                            "Token: error HTTP ${resp.code}" + if (detail.isNotBlank()) " — $detail" else ""
+                        }
+                    }
+                } catch (e: Exception) {
+                    "Token: error (${e.message ?: e.javaClass.simpleName})"
+                }
+                "$tilesMessage\n$healthMessage\n$tokenMessage"
             } catch (e: Exception) {
                 "Test failed: ${e.message ?: e.javaClass.simpleName}"
             }

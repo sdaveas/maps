@@ -190,11 +190,12 @@ class GuidanceAudio(private val context: Context) {
                 .setBufferSizeInBytes(pcm.size)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.i(TAG, "AudioTrack build failed: ${e.message}")
             return
         }
         try {
-            if (track.state != AudioTrack.STATE_INITIALIZED) return
+            if (track.state == AudioTrack.STATE_UNINITIALIZED) return
             val written = track.write(pcm, 0, pcm.size)
             if (written <= 0) return
             if (speech) speechTrack = track
