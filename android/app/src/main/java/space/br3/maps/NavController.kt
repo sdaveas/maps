@@ -89,6 +89,8 @@ class NavController(
     private var deferredStart: LatLon? = null
     private var deferredPreserve = false
     private var ashSeq = 0
+    private var inFlightAshText: String? = null
+    private var pendingAshContext: String? = null
     private var voiceSeq = 0
     private var voicePendingPermission = false
     @Volatile private var activeRecord: CarAudioRecord? = null
@@ -153,7 +155,14 @@ class NavController(
     }
 
     fun onAskAshAction() {
-        if (voiceActive) return
+        if (voiceActive) {
+            cancelVoice()
+            askAsh = AskAshUi()
+            Log.i(TAG, "voice cancelled by user")
+            onChange?.invoke()
+            return
+        }
+        if (inFlightAshText != null) cancelAshForRetry()
         val pending = Prefs.takePendingAsh(carContext)
         if (pending != null) {
             sendAsh(pending)
@@ -167,6 +176,16 @@ class NavController(
             return
         }
         startVoiceCapture()
+    }
+
+    private fun cancelAshForRetry() {
+        val prev = inFlightAshText
+        if (prev != null) pendingAshContext = prev
+        inFlightAshText = null
+        ashSeq++
+        ashClient.cancel()
+        askAsh = AskAshUi()
+        Log.i(TAG, "ash cancelled by user; listening for correction")
     }
 
     private fun hasMicPermission(): Boolean =
@@ -310,12 +329,16 @@ class NavController(
         lastFix ?: LocationHub.recentFix(carContext)
 
     private fun sendAsh(rawText: String) {
-        val text = rawText.trim()
-        if (text.isEmpty() || destroyed) return
+        val newText = rawText.trim()
+        if (newText.isEmpty() || destroyed) return
         val token = Prefs.ashToken(carContext)
         if (voiceActive) cancelVoice()
+        inFlightAshText?.let { pendingAshContext = it }
+        val text = AshCore.withPriorRequest(pendingAshContext, newText)
+        pendingAshContext = null
         val seq = ++ashSeq
         ashClient.cancel()
+        inFlightAshText = text
         askAsh = AskAshUi(busy = true, status = "Asking Ash…")
         onChange?.invoke()
         if (token.isBlank()) {
@@ -350,6 +373,7 @@ class NavController(
     }
 
     private fun handleAshHttpError(seq: Int, code: Int, message: String) {
+        inFlightAshText = null
         if (code == 401) {
             Prefs.setAshToken(carContext, "")
             askAsh = AskAshUi(busy = false, error = ASH_TOKEN_REJECTED)
@@ -387,6 +411,7 @@ class NavController(
             ashOnMain(seq) {
                 if (settled) return@ashOnMain
                 settled = true
+                inFlightAshText = null
                 val finalText = event.text.trim()
                 askAsh = AskAshUi(
                     busy = false,
@@ -406,6 +431,7 @@ class NavController(
             ashOnMain(seq) {
                 if (settled) return@ashOnMain
                 settled = true
+                inFlightAshText = null
                 askAsh = askAsh.copy(busy = false, status = null, error = message.ifBlank { "Ash failed." })
                 onChange?.invoke()
             }
@@ -423,6 +449,7 @@ class NavController(
             ashOnMain(seq) {
                 if (settled) return@ashOnMain
                 settled = true
+                inFlightAshText = null
                 askAsh = askAsh.copy(busy = false, status = null, error = message)
                 onChange?.invoke()
             }
@@ -432,6 +459,7 @@ class NavController(
             ashOnMain(seq) {
                 if (settled) return@ashOnMain
                 settled = true
+                inFlightAshText = null
                 if (askAsh.busy) {
                     askAsh = askAsh.copy(busy = false, status = null, error = "Ash returned no reply.")
                     onChange?.invoke()

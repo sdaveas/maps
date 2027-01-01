@@ -151,6 +151,17 @@ class AshCoreTest {
     }
 
     // ---------- pending codecs + 1h expiry ----------
+    @Test fun retryContextPrependsCancelledRequestAndCapsPrior() {
+        assertEquals("Πήγαινε σπίτι", AshCore.withPriorRequest(null, "  Πήγαινε σπίτι  "))
+        val combined = AshCore.withPriorRequest("Πήγαινε σπίτι", "Όχι, γραφείο")
+        assertTrue(combined.contains("Πήγαινε σπίτι"))
+        assertTrue(combined.contains("Όχι, γραφείο"))
+        assertTrue(combined.indexOf("Πήγαινε σπίτι") < combined.indexOf("Όχι, γραφείο"))
+        val capped = AshCore.withPriorRequest("x".repeat(5000), "next")
+        assertTrue(capped.length < 5000)
+        assertTrue(capped.contains("next"))
+    }
+
     @Test fun pendingAshRoundTripsAndExpiresAfterOneHour() {
         val text = "Πήγαινε \"σπίτι\"\nτώρα"
         assertEquals(text, PendingCore.decodePendingAsh(PendingCore.encodePendingAsh(text)))

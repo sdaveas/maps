@@ -266,7 +266,11 @@ maps.br3.space (homelab/hosts/server/Caddyfile is deployed source of truth)
   TTS, request `AUDIOFOCUS_GAIN_TRANSIENT` (abandon after), then call
   `/stt/transcribe` and feed text to Ask Ash; mic unavailable/denied shows a
   parked-only Grant action or error. The phone's own mic is not used while
-  projected.
+  projected. While listening, transcribing, or waiting on Ash, the action
+  toggles to **Cancel**: cancelling an in-flight Ash request aborts the stream
+  (the gateway aborts upstream on client close) and starts a new capture; the
+  next command is prefixed with the cancelled request so Ash can retrigger
+  with the correction.
 - **Credentials and security:** token and server URL live in the phone app's
   private SharedPreferences. The token is never compiled into the APK and
   never sent to the car host. `<application>` sets `android:allowBackup="false"`,

@@ -73,7 +73,7 @@ class MapsScreen(
                 if (controller.micPermissionNeeded) {
                     b.addAction(grantAction())
                 } else {
-                    b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                    b.addAction(askAshAction())
                 }
                 b.addAction(action("Info", R.drawable.ic_car_info) { openMessage("br3 Maps", infoText()) })
             }
@@ -82,7 +82,7 @@ class MapsScreen(
                 if (controller.micPermissionNeeded) {
                     b.addAction(grantAction())
                 } else {
-                    b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                    b.addAction(askAshAction())
                 }
                 b.addAction(action("Info", R.drawable.ic_car_info) { openMessage("br3 Maps", infoText()) })
             }
@@ -94,7 +94,7 @@ class MapsScreen(
                     if (controller.micPermissionNeeded) b.addAction(grantAction())
                 }
                 if (!controller.micPermissionNeeded) {
-                    b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                    b.addAction(askAshAction())
                 }
                 b.addAction(action("Info", R.drawable.ic_car_info) { openMessage("br3 Maps", infoText()) })
             }
@@ -102,7 +102,7 @@ class MapsScreen(
                 if (controller.permissionNeeded || controller.micPermissionNeeded) b.addAction(grantAction())
                 b.addAction(action("Search", R.drawable.ic_car_search) { controller.onSearchAction() })
                 if (!controller.micPermissionNeeded) {
-                    b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                    b.addAction(askAshAction())
                 }
                 b.addAction(action("Info", R.drawable.ic_car_info) {
                     openMessage("br3 Maps", infoText())
@@ -118,6 +118,14 @@ class MapsScreen(
             .setIcon(icon(iconRes))
             .setOnClickListener { onClick() }
             .build()
+
+    private fun askAshAction(): Action {
+        val busy = controller.askAsh.busy
+        return action(
+            if (busy) "Cancel" else "Ask Ash",
+            if (busy) R.drawable.ic_car_stop else R.drawable.ic_car_ash,
+        ) { controller.onAskAshAction() }
+    }
 
     private fun grantAction(): Action =
         Action.Builder()

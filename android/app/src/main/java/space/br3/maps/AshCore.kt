@@ -211,6 +211,21 @@ object AshCore {
         append('}')
     }
 
+    const val MAX_RETRY_PRIOR_CHARS = 4000
+
+    /** Prepend a cancelled in-flight request so a corrected command keeps its context. */
+    fun withPriorRequest(prior: String?, next: String): String {
+        val cleanNext = next.trim()
+        val cleanPrior = prior?.trim().orEmpty()
+        if (cleanPrior.isEmpty()) return cleanNext
+        val kept = if (cleanPrior.length > MAX_RETRY_PRIOR_CHARS) {
+            cleanPrior.take(MAX_RETRY_PRIOR_CHARS)
+        } else {
+            cleanPrior
+        }
+        return "Previous request (cancelled):\n$kept\n\nNew request (may correct or add to it):\n$cleanNext"
+    }
+
     fun buildCommandBody(sessionId: String, text: String, contextJson: String): String = buildString {
         append("{\"appId\":").append(Json.quote(APP_ID))
         append(",\"sessionId\":").append(Json.quote(sessionId))
