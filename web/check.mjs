@@ -52,8 +52,9 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v53-'), 'sw.js: cache version bumped to v53');
+assert.ok(sw.includes('maps-shell-v54-'), 'sw.js: cache version bumped to v54');
 assert.ok(sw.includes("url.pathname.startsWith('/ash/')"), 'sw.js: never caches /ash/');
+assert.ok(sw.includes("url.pathname.startsWith('/history/')"), 'sw.js: never caches /history/');
 assert.ok(html.includes('id="ash-voice-btn"') && html.includes('aria-pressed="false"') && html.includes('aria-label="Ask Ash"'),
   'index.html: Ask Ash mic button');
 assert.ok(html.includes('id="nav-ash-voice-btn"') && html.includes('class="nav-assistant-btn"')
@@ -430,3 +431,24 @@ assert.ok(app.includes('{ force = false, quiet = false } = {}') && app.includes(
 assert.ok(app.includes("if (!start || !dest || mode !== 'auto') return; // flags are auto-only"),
   'app.js: route option recompute skipped outside auto mode');
 console.log('check.mjs route-options OK');
+
+// ---------- location timeline (Dawarich /history proxy) ----------
+for (const id of ['timeline-toggle', 'timeline-panel', 'timeline-close', 'timeline-prev', 'timeline-next',
+  'timeline-today', 'timeline-date', 'timeline-summary', 'timeline-list']) {
+  assert.ok(html.includes(`id="${id}"`), `index.html: timeline control #${id}`);
+}
+assert.ok(/id="timeline-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="timeline-panel"/.test(html),
+  'index.html: timeline toggle collapsed by default');
+assert.ok(html.indexOf('id="timeline-panel"') < html.indexOf('id="place-card"'), 'index.html: timeline panel before place card');
+assert.ok(css.includes('.timeline-toggle') && css.includes('.timeline-panel') && css.includes('.timeline-entry'),
+  'style.css: timeline toggle, panel and entry styles');
+for (const field of ['TIMELINE_DATE_KEY', "maps-timeline-date", 'installTimelineLayers', 'drawTimeline',
+  'renderTimelineDay', 'loadTimeline', 'setTimelineOpen', 'timedFetch(`/history/timeline', 'timeline-track', 'timeline-visits']) {
+  assert.ok(app.includes(field), `app.js: timeline ${field}`);
+}
+assert.ok(app.includes('/history/timeline?start_at=') && app.includes('/history/points?start_at='),
+  'app.js: timeline fetches day entries and points from /history proxy');
+assert.ok(app.includes("timelineOk") && app.includes('installTimelineLayers();'),
+  'app.js: timeline layers installed on map load and style switch');
+assert.ok(app.includes("'timeline-toggle','timeline-panel'"), 'app.js: timeline elements registered');
+console.log('check.mjs timeline OK');

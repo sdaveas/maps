@@ -67,6 +67,9 @@
   <button id="open-planner-btn" class="open-planner-btn" type="button" aria-label="Navigate" title="Navigate" hidden>
     <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>
   </button>
+  <button id="timeline-toggle" type="button" class="timeline-toggle" aria-label="Show timeline" aria-expanded="false" aria-controls="timeline-panel" title="Timeline">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+  </button>
   <button id="traffic-toggle" type="button" class="traffic-toggle" aria-label="Show traffic" aria-pressed="false" title="Show traffic">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="7" y="2.5" width="10" height="19" rx="4"/><circle cx="12" cy="7.5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="16.5" r="1.2"/></svg>
   </button>
@@ -84,6 +87,27 @@
   </div>
   <div id="ash-log-body" class="ash-log-body" role="log" aria-live="polite"></div>
   <p id="ash-log-empty" class="ash-log-empty">Ask Ash to see your transcript, request context, live reply and actions here.</p>
+</aside>
+
+<aside id="timeline-panel" class="timeline-panel" aria-label="Location timeline" hidden>
+  <div class="timeline-head">
+    <h2>Timeline</h2>
+    <button id="timeline-close" type="button" class="planner-close" aria-label="Close timeline" title="Close">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="timeline-controls">
+    <button id="timeline-prev" type="button" class="btn btn-icon" aria-label="Previous day" title="Previous day">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg>
+    </button>
+    <input id="timeline-date" type="date" aria-label="Timeline date">
+    <button id="timeline-next" type="button" class="btn btn-icon" aria-label="Next day" title="Next day">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
+    </button>
+    <button id="timeline-today" type="button" class="btn btn-secondary timeline-today">Today</button>
+  </div>
+  <p id="timeline-summary" class="timeline-summary" role="status" aria-live="polite"></p>
+  <div id="timeline-list" class="timeline-list"></div>
 </aside>
 
 <section id="place-card" class="place-card" aria-label="Place details" hidden>

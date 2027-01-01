@@ -89,9 +89,10 @@ async function switchMapStyle(theme) {
   const tryInstall = () => {
     if (mySeq !== themeStyleSeq) { map.off('styledata', tryInstall); return; }
     // Both must succeed before detaching: routes under traffic, traffic under labels.
+    const timelineOk = installTimelineLayers();
     const routesOk = installRouteLayers();
     const trafficOk = installTrafficLayer();
-    if (trafficOk && routesOk) map.off('styledata', tryInstall);
+    if (trafficOk && routesOk && timelineOk) map.off('styledata', tryInstall);
   };
   map.on('styledata', tryInstall);
   tryInstall();
@@ -800,7 +801,10 @@ function syncPlannerChrome() {
 }
 function setPanelOpen(open) {
   if (!els.panel) return;
-  if (open) hidePlaceCard();
+  if (open) {
+    if (els.timelinePanel && !els.timelinePanel.hidden) setTimelineOpen(false);
+    hidePlaceCard();
+  }
   if (!open) cancelStartSearch();
   els.panel.hidden = !open;
   if (!open) setSheetOpen(false);
@@ -1035,13 +1039,14 @@ function overlayPadding() {
     if (bottomRow && bottomRow.height) pad.bottom = Math.ceil(window.innerHeight - bottomRow.top + 10);
     return pad;
   }
-  const panel = els.panel?.getBoundingClientRect();
-  if (panel && panel.height && panel.width) {
+  for (const el of [els.panel, els.timelinePanel]) {
+    const rect = el?.getBoundingClientRect();
+    if (!rect || !rect.height || !rect.width) continue;
     if (window.innerWidth >= 720) {
-      pad.left = Math.ceil(panel.right + 10);
-      pad.top = Math.max(pad.top, Math.ceil(panel.top + 10));
+      pad.left = Math.max(pad.left, Math.ceil(rect.right + 10));
+      pad.top = Math.max(pad.top, Math.ceil(rect.top + 10));
     } else {
-      pad.bottom = Math.ceil(window.innerHeight - panel.top + 10);
+      pad.bottom = Math.max(pad.bottom, Math.ceil(window.innerHeight - rect.top + 10));
     }
   }
   return pad;
@@ -2867,6 +2872,230 @@ async function loadStyle(tile, theme = currentTheme) {
   const replaced = text.split('__ORIGIN__').join(location.origin).split('__TILES__').join(tile);
   return JSON.parse(replaced);
 }
+// ---------- location timeline (Dawarich via same-origin /history/* proxy) ----------
+const TIMELINE_DATE_KEY = 'maps-timeline-date';
+const TIMELINE_COLORS = {
+  light: { casing: '#ffffff', line: '#0b57d0', visit: '#188038' },
+  dark: { casing: '#0b1220', line: '#7ab3ff', visit: '#34a853' },
+};
+let timelineDate = timelineToday();
+let timelineSeq = 0;
+let timelineEntriesData = [];
+let timelinePointsData = [];
+function timelineToday() { return timelineFormatDate(new Date()); }
+function timelineFormatDate(dt) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
+}
+function shiftTimelineDate(dateStr, delta) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return timelineFormatDate(new Date(y, m - 1, d + delta));
+}
+function loadTimelineDate() {
+  try {
+    const v = localStorage.getItem(TIMELINE_DATE_KEY);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return v;
+  } catch { /* storage blocked */ }
+  return timelineToday();
+}
+function saveTimelineDate(date) {
+  try { localStorage.setItem(TIMELINE_DATE_KEY, date); } catch { /* storage blocked */ }
+}
+function timelineTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+function timelineDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+function timelineEntryPoint(entry) {
+  for (const c of [entry?.center, entry?.place, entry?.area]) {
+    if (!c) continue;
+    const lat = Number(c.lat), lon = Number(c.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon };
+  }
+  return null;
+}
+function installTimelineLayers() {
+  if (!map || !map.getStyle()) return false;
+  if (map.getSource('timeline-track')) { drawTimeline(); return true; }
+  try {
+    const c = TIMELINE_COLORS[currentTheme] || TIMELINE_COLORS.light;
+    map.addSource('timeline-track', { type: 'geojson', data: emptyRouteGeoJSON() });
+    map.addSource('timeline-visits', { type: 'geojson', data: emptyRouteGeoJSON() });
+    const beforeId = firstSymbolId();
+    const addOpts = beforeId ? [beforeId] : [];
+    map.addLayer({ id: 'timeline-track-casing', type: 'line', source: 'timeline-track',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': c.casing, 'line-width': 7, 'line-opacity': 0.9 } }, ...addOpts);
+    map.addLayer({ id: 'timeline-track-line', type: 'line', source: 'timeline-track',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': c.line, 'line-width': 4 } }, ...addOpts);
+    map.addLayer({ id: 'timeline-visit-dot', type: 'circle', source: 'timeline-visits',
+      paint: { 'circle-radius': 7, 'circle-color': c.visit,
+        'circle-stroke-color': c.casing, 'circle-stroke-width': 2 } }, ...addOpts);
+  } catch { return false; }
+  drawTimeline();
+  return true;
+}
+function drawTimeline() {
+  if (!map || !map.getStyle()) return;
+  const trackSrc = map.getSource('timeline-track');
+  const visitSrc = map.getSource('timeline-visits');
+  const coords = [];
+  for (const p of timelinePointsData) {
+    const lon = Number(p.longitude ?? p.lon), lat = Number(p.latitude ?? p.lat);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) coords.push([lon, lat]);
+  }
+  if (trackSrc) {
+    trackSrc.setData(coords.length >= 2
+      ? { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } }
+      : emptyRouteGeoJSON());
+  }
+  if (visitSrc) {
+    const features = [];
+    for (const e of timelineEntriesData) {
+      const pt = timelineEntryPoint(e);
+      if (!pt) continue;
+      features.push({ type: 'Feature',
+        geometry: { type: 'Point', coordinates: [pt.lon, pt.lat] },
+        properties: { name: e.name || e.place?.name || 'Visited place' } });
+    }
+    visitSrc.setData({ type: 'FeatureCollection', features });
+  }
+}
+function fitTimelineDay() {
+  if (!map) return;
+  const b = new maplibregl.LngLatBounds();
+  for (const p of timelinePointsData) {
+    const lon = Number(p.longitude ?? p.lon), lat = Number(p.latitude ?? p.lat);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) b.extend([lon, lat]);
+  }
+  for (const e of timelineEntriesData) {
+    const pt = timelineEntryPoint(e);
+    if (pt) b.extend([pt.lon, pt.lat]);
+  }
+  if (!b.isEmpty()) {
+    map.fitBounds(b, { padding: overlayPadding(), duration: reducedMotion() ? 0 : 500, maxZoom: 15 });
+  }
+}
+function renderTimelineDay(day, points) {
+  const list = els.timelineList;
+  if (!list) return;
+  list.replaceChildren();
+  const s = day?.summary;
+  const parts = [];
+  if (s?.total_distance != null) parts.push(`${s.total_distance} ${s.distance_unit || 'km'}`);
+  if (s?.places_visited) parts.push(`${s.places_visited} place${s.places_visited === 1 ? '' : 's'}`);
+  if (points.length) parts.push(`${points.length} point${points.length === 1 ? '' : 's'}`);
+  els.timelineSummary.textContent = parts.length ? parts.join(' · ')
+    : (day ? 'No movement recorded.' : 'No location history for this day.');
+  if (!timelineEntriesData.length) {
+    const empty = document.createElement('p');
+    empty.className = 'timeline-empty';
+    empty.textContent = points.length
+      ? 'Points recorded, no visits or journeys detected yet.'
+      : 'No location points for this day. Check that the phone app is tracking and uploading.';
+    list.append(empty);
+    return;
+  }
+  for (const e of timelineEntriesData) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'timeline-entry';
+    const time = document.createElement('span');
+    time.className = 'timeline-entry-time';
+    time.textContent = `${timelineTime(e.started_at)} – ${timelineTime(e.ended_at)}`;
+    const title = document.createElement('span');
+    title.className = 'timeline-entry-title';
+    const meta = document.createElement('span');
+    meta.className = 'timeline-entry-meta';
+    if (e.type === 'visit') {
+      title.textContent = e.name || e.place?.name || 'Visited place';
+      meta.textContent = e.duration != null ? `Stayed ${timelineDuration(e.duration)}` : 'Visit';
+      btn.addEventListener('click', () => {
+        const pt = timelineEntryPoint(e);
+        if (pt && map) map.flyTo({ center: [pt.lon, pt.lat], zoom: Math.max(map.getZoom(), 14),
+          duration: reducedMotion() ? 0 : 500 });
+      });
+    } else {
+      const mode = (e.dominant_mode || '').toString();
+      const modeLabel = mode && mode !== 'unknown' ? mode.charAt(0).toUpperCase() + mode.slice(1) : 'Journey';
+      title.textContent = e.continuation_of_date ? `${modeLabel} (continued)` : modeLabel;
+      const bits = [];
+      if (e.day_distance != null && e.continuation_of_date) bits.push(`${e.day_distance} ${e.distance_unit || 'km'}`);
+      else if (e.distance != null) bits.push(`${e.distance} ${e.distance_unit || 'km'}`);
+      if (e.duration != null) bits.push(timelineDuration(e.duration));
+      meta.textContent = bits.join(' · ');
+      btn.addEventListener('click', fitTimelineDay);
+    }
+    btn.append(time, title, meta);
+    list.append(btn);
+  }
+}
+async function loadTimeline(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return;
+  const seq = ++timelineSeq;
+  timelineDate = date;
+  if (els.timelineDate) els.timelineDate.value = date;
+  if (els.timelineNext) els.timelineNext.disabled = date >= timelineToday();
+  saveTimelineDate(date);
+  if (els.timelineSummary) els.timelineSummary.textContent = 'Loading…';
+  els.timelineList?.replaceChildren();
+  const startAt = `${date}T00:00:00`;
+  const endAt = `${date}T23:59:59`;
+  let day = null, points = [];
+  try {
+    const [tlRes, ptRes] = await Promise.all([
+      timedFetch(`/history/timeline?start_at=${date}&end_at=${date}`, {}, 15000),
+      timedFetch(`/history/points?start_at=${encodeURIComponent(startAt)}&end_at=${encodeURIComponent(endAt)}&order=asc&per_page=10000&slim=true`, {}, 15000),
+    ]);
+    if (seq !== timelineSeq) return;
+    if (!tlRes.ok) throw new Error(`Timeline failed (HTTP ${tlRes.status}).`);
+    const tl = await tlRes.json();
+    day = tl?.days?.[0] || null;
+    if (ptRes.ok) {
+      const pj = await ptRes.json();
+      points = Array.isArray(pj) ? pj : [];
+    }
+  } catch (err) {
+    if (seq !== timelineSeq) return;
+    timelineEntriesData = [];
+    timelinePointsData = [];
+    drawTimeline();
+    if (els.timelineSummary) {
+      els.timelineSummary.textContent = networkErrorText(err, err?.timedOut, 'Timeline') || 'Could not load timeline.';
+    }
+    return;
+  }
+  timelineEntriesData = Array.isArray(day?.entries) ? day.entries : [];
+  timelinePointsData = points;
+  drawTimeline();
+  renderTimelineDay(day, points);
+  fitTimelineDay();
+}
+function setTimelineOpen(open) {
+  if (!els.timelinePanel) return;
+  if (open) {
+    if (els.panel && !els.panel.hidden) setPanelOpen(false);
+    hidePlaceCard();
+  } else {
+    timelineSeq++;
+    timelineEntriesData = [];
+    timelinePointsData = [];
+    drawTimeline();
+  }
+  els.timelinePanel.hidden = !open;
+  els.timelineToggle?.setAttribute('aria-expanded', String(!!open));
+  els.timelineToggle?.setAttribute('aria-label', open ? 'Hide timeline' : 'Show timeline');
+  els.timelineToggle?.setAttribute('title', open ? 'Hide timeline' : 'Timeline');
+  document.body.classList.toggle('timeline-open', !!open);
+  if (open) loadTimeline(timelineDate);
+}
+
 async function init() {
   for (const id of ['search-input','search-results','search-status','start-label','dest-label',
     'start-search-btn','dest-search-btn','swap-endpoints','fav-toggle','ash-voice-btn','nav-ash-voice-btn','open-planner-btn','planner-close',
@@ -2881,7 +3110,9 @@ async function init() {
     'nav-side','nav-action-row','nav-audio-btn','nav-audio-label','nav-walk-btn','nav-recenter-btn','traffic-toggle','attrib-dialog',
     'attrib-close','tomtom-year','walk-confirm-dialog','walk-confirm-yes','walk-confirm-no',
     'opt-highways','opt-narrow',
-    'ash-log-toggle','ash-log','ash-log-close','ash-log-body','ash-log-empty']) {
+    'ash-log-toggle','ash-log','ash-log-close','ash-log-body','ash-log-empty',
+    'timeline-toggle','timeline-panel','timeline-close','timeline-prev','timeline-next',
+    'timeline-today','timeline-date','timeline-summary','timeline-list']) {
     els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = $(id);
   }
   els.searchInput = $('search-input');
@@ -2907,8 +3138,20 @@ async function init() {
   });
   els.ashLogToggle?.addEventListener('click', () => ashLogOpen(!!els.ashLog?.hidden));
   els.ashLogClose?.addEventListener('click', () => ashLogOpen(false));
+  timelineDate = loadTimelineDate();
+  if (els.timelineDate) { els.timelineDate.max = timelineToday(); els.timelineDate.value = timelineDate; }
+  els.timelineToggle?.addEventListener('click', () => setTimelineOpen(!!els.timelinePanel?.hidden));
+  els.timelineClose?.addEventListener('click', () => setTimelineOpen(false));
+  els.timelinePrev?.addEventListener('click', () => loadTimeline(shiftTimelineDate(timelineDate, -1)));
+  els.timelineNext?.addEventListener('click', () => {
+    if (timelineDate < timelineToday()) loadTimeline(shiftTimelineDate(timelineDate, 1));
+  });
+  els.timelineToday?.addEventListener('click', () => loadTimeline(timelineToday()));
+  els.timelineDate?.addEventListener('change', () => { if (els.timelineDate.value) loadTimeline(els.timelineDate.value); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && els.ashLog && !els.ashLog.hidden) ashLogOpen(false);
+    if (e.key !== 'Escape') return;
+    if (els.ashLog && !els.ashLog.hidden) ashLogOpen(false);
+    if (els.timelinePanel && !els.timelinePanel.hidden) setTimelineOpen(false);
   });
   const colorSchemeMq = window.matchMedia?.('(prefers-color-scheme: dark)');
   const onSystemTheme = (e) => {
@@ -3026,6 +3269,7 @@ async function init() {
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'bottom-right');
   map.on('load', () => {
     wireAttributionDialog();
+    installTimelineLayers();
     installRouteLayers(); // route under traffic; traffic under labels
     installTrafficLayer();
     if (start && !startMarker) startMarker = makeMarker('start', start).addTo(map);

@@ -1,6 +1,6 @@
 /* maps service worker: app-shell cache only. Never caches
-   /tiles/, /traffic/, /valhalla/, /nominatim/, /lookup/ or /tts/ responses, Range or no-store requests. */
-const CACHE = 'maps-shell-v53-2027-01-01';
+   /tiles/, /traffic/, /valhalla/, /nominatim/, /lookup/, /tts/, /ash/ or /history/ responses, Range or no-store requests. */
+const CACHE = 'maps-shell-v54-2027-01-01';
 const PRECACHE = [
   './',
   './index.html',
@@ -75,7 +75,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/nominatim/') ||
     url.pathname.startsWith('/lookup/') ||
     url.pathname.startsWith('/tts/') ||
-    url.pathname.startsWith('/ash/')
+    url.pathname.startsWith('/ash/') ||
+    url.pathname.startsWith('/history/')
   ) return; // never cache/help API or tile responses
   if (request.headers.has('range') || request.cache === 'no-store') return;
 
