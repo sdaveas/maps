@@ -212,8 +212,10 @@ maps.br3.space (homelab/hosts/server/Caddyfile is deployed source of truth)
   `pending_nav` and `pending_ash` as above. M2 adds a "Search" field + Send
   that geocodes with `/nominatim/search?q=...&format=jsonv2&limit=5&accept-language=en`
   on the phone and stores `pending_search` (query + up to 5 places, 1 h
-  expiry, newest replaces older). The next car session consumes it and opens
-  the `MapWithContentTemplate` + `ListTemplate` results list. The car Search
+  expiry, newest replaces older). The next car session consumes it on the root
+  screen's first `ON_RESUME` and opens the `MapWithContentTemplate` +
+  `ListTemplate` results list (pushing before the host binds silently drops
+  the screen). The car Search
   action opens that list if a pending search exists, otherwise a local recent
   destinations list (last 10 successfully routed places stored in Prefs), or
   a MessageTemplate explaining how to send a search from the phone. No

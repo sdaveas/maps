@@ -35,7 +35,17 @@ class MapsCarSession : Session() {
                 lifecycle.removeObserver(this)
             }
         })
-        nav.onSessionStarted(intent)
+        // Wait for the root screen to be attached to the host before consuming
+        // pending handoffs: pushing PlacesScreen before the host binds drops the list.
+        var sessionStarted = false
+        screen.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                if (sessionStarted) return
+                sessionStarted = true
+                screen.lifecycle.removeObserver(this)
+                nav.onSessionStarted(intent)
+            }
+        })
         return screen
     }
 
