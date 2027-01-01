@@ -70,12 +70,20 @@ class MapsScreen(
             controller.active -> {
                 b.addAction(action("Audio", R.drawable.ic_car_audio) { controller.cycleAudio() })
                 b.addAction(action("Stop", R.drawable.ic_car_stop) { controller.stopNavigation() })
-                b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                if (controller.micPermissionNeeded) {
+                    b.addAction(grantAction())
+                } else {
+                    b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                }
                 b.addAction(action("Info", R.drawable.ic_car_info) { openMessage("br3 Maps", infoText()) })
             }
             controller.arrived -> {
                 b.addAction(action("Done", R.drawable.ic_car_done) { controller.dismissArrived() })
-                b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                if (controller.micPermissionNeeded) {
+                    b.addAction(grantAction())
+                } else {
+                    b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                }
                 b.addAction(action("Info", R.drawable.ic_car_info) { openMessage("br3 Maps", infoText()) })
             }
             controller.isPreview -> {
@@ -83,14 +91,19 @@ class MapsScreen(
                     b.addAction(grantAction())
                 } else {
                     b.addAction(action("Start", R.drawable.ic_car_start) { controller.startGuidance() })
+                    if (controller.micPermissionNeeded) b.addAction(grantAction())
                 }
-                b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                if (!controller.micPermissionNeeded) {
+                    b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                }
                 b.addAction(action("Info", R.drawable.ic_car_info) { openMessage("br3 Maps", infoText()) })
             }
             else -> {
-                if (controller.permissionNeeded) b.addAction(grantAction())
+                if (controller.permissionNeeded || controller.micPermissionNeeded) b.addAction(grantAction())
                 b.addAction(action("Search", R.drawable.ic_car_search) { controller.onSearchAction() })
-                b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                if (!controller.micPermissionNeeded) {
+                    b.addAction(action("Ask Ash", R.drawable.ic_car_ash) { controller.onAskAshAction() })
+                }
                 b.addAction(action("Info", R.drawable.ic_car_info) {
                     openMessage("br3 Maps", infoText())
                 })

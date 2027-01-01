@@ -111,6 +111,12 @@ class SetupActivity : Activity() {
         )
         val ash = Prefs.pendingAsh(this)
         lines.add(if (ash == null) "Pending Ask Ash: none" else "Pending Ask Ash: ${ash.take(80)}")
+        val micGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        lines.add(
+            if (micGranted) "Mic permission: granted"
+            else "Mic permission: not granted (requested in the car when Ask Ash starts)"
+        )
         pendingView.text = lines.joinToString("\n")
     }
 

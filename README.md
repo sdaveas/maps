@@ -48,6 +48,7 @@ browser ──HTTPS──▶ Caddy (same origin)
                     ├─ /nominatim/*   Nominatim 5.3    (search/reverse)
                     ├─ /lookup/*      maps-lookup      (opt-in place details)
                     ├─ /tts/*         tts             (shared Kokoro voice)
+                    ├─ /stt/*         maps-stt        (whisper.cpp speech-to-text)
                     ├─ /tiles/*       PMTiles          (Range-served vector tiles)
                     └─ /traffic/*     TomTom flow tiles (optional, key added here)
 ```
@@ -78,7 +79,7 @@ node web/check.mjs          # static/unit assertions
 
 ### Environment
 
-All keys are optional.
+All keys are optional; `ASH_TOKEN` is required to use `/stt/transcribe`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -91,6 +92,10 @@ All keys are optional.
 | `TTS_VOICE` | `af_heart` | Kokoro voice id |
 | `TTS_SPEED` | `1.0` | Kokoro speech rate |
 | `TTS_ESPEAK_BIN` | `espeak-ng` | espeak-ng binary used to phonemize Greek text |
+| `ASH_TOKEN` | empty | Bearer token accepted by `/stt/transcribe` (same token as Ash) |
+| `STT_HOST` | `127.0.0.1` (set to `0.0.0.0` in Compose) | STT service bind address |
+| `STT_PORT` | `8085` | STT service port |
+| `STT_MODEL` | `/models/ggml-small.bin` | whisper.cpp multilingual model path |
 
 ## Exposing it
 
@@ -159,6 +164,12 @@ English instruction) is converted to Greek IPA with `espeak-ng` and passed to
 Kokoro as a phoneme override, so the same voice says the Greek street name in
 the same clip. The PWA falls back to browser SpeechSynthesis when the service
 is unreachable, including offline.
+
+`stt/stt.py` is a stdlib HTTP service wrapping `whisper-cli` with the
+multilingual `ggml-small.bin` model. It serves `POST /stt/transcribe`
+(raw 16 kHz mono 16-bit WAV, <= 15 s, optional `X-Lang: el|en`, Bearer
+`ASH_TOKEN`) and `GET /stt/health`, writes audio to a tmpfs temp file, deletes
+it immediately, and never logs audio or transcript text.
 
 `scripts/maps-smoke.sh` covers the routed APIs, PMTiles Range GET, manifest,
 lookup proxy and no-external-runtime-URL guarantee.

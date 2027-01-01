@@ -156,6 +156,37 @@ object Net {
         }
     }
 
+    /** POST WAV audio to /stt/transcribe (raw audio/wav, optional X-Lang el|en, Bearer token). */
+    fun transcribe(baseUrl: String, token: String, wav: ByteArray, lang: String): TranscribeOutcome {
+        val conn = try {
+            open("${baseUrl.trimEnd('/')}/stt/transcribe", "POST")
+        } catch (_: Exception) {
+            return TranscribeOutcome.NetworkError("Could not reach speech recognition. Try again.")
+        }
+        try {
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 90_000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "audio/wav")
+            conn.setRequestProperty("X-Lang", lang)
+            if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.setFixedLengthStreamingMode(wav.size)
+            conn.outputStream.use { it.write(wav) }
+            val code = conn.responseCode
+            val body = readBody(conn, code)
+            if (code in 200..299) {
+                val parsed = VoiceCore.parseSttResponse(body)
+                    ?: return TranscribeOutcome.NetworkError("Invalid speech recognition response.")
+                return TranscribeOutcome.Ok(parsed)
+            }
+            return TranscribeOutcome.HttpError(code, errorText(body, "").takeIf { it.isNotBlank() })
+        } catch (_: Exception) {
+            return TranscribeOutcome.NetworkError("Could not reach speech recognition. Try again.")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** Small JSON POST helper (SetupActivity Test ping). Returns HTTP code and body text. */
     fun postJson(
         baseUrl: String,
