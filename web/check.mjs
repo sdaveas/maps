@@ -412,11 +412,21 @@ assert.ok(css.includes('.route-opts') && css.includes('.route-opt-btn') && css.i
 for (const field of ['ROUTE_OPTS_KEY', "maps-route-opts", 'costingOptionsFor', 'use_highways', 'use_living_streets',
   'alley_factor', 'costing_options', 'routeOpts: { ...routeOpts }', 'loadRouteOpts', 'saveRouteOpts',
   'applyRouteOptButtons', 'toggleRouteOpt', 'function ashSetRouteOptions', "action.type === 'set_route_options'",
-  'function ashNavigate', 'rerouteFrom(nav.lastFix, { force: true })', 'avoidHighways: routeOpts.avoidHighways',
+  'function ashNavigate', 'rerouteFrom(nav.lastFix, { force: true, quiet: true })', 'avoidHighways: routeOpts.avoidHighways',
   'routeOpts: () =>']) {
   assert.ok(app.includes(field), `app.js: route options ${field}`);
 }
 assert.ok(html.includes('id="route-opts"') && html.includes('aria-label="Route options (car only)"'),
   'index.html: route options group labelled car only');
 assert.ok(app.includes("if (costing !== 'auto') return undefined;"), 'app.js: costing options auto-only');
+assert.ok(app.includes('let routePending = false;') && app.includes('} else if (route || routePending) {')
+  && app.includes("if (mySeq === routeSeq) routePending = false;"),
+  'app.js: route options recompute also handles an in-flight route request');
+assert.ok(app.includes('routeOpts: { avoidHighways: opts.avoidHighways === true') && app.includes('const usedOpts = route.routeOpts || {};'),
+  'app.js: route summary labels options stored on the built route, not live state');
+assert.ok(app.includes('{ force = false, quiet = false } = {}') && app.includes("if (!quiet) els.navStatus.textContent = 'Off route")
+  && app.includes("if (!quiet) { els.navStatus.textContent = ''; speak('Rerouting.'); }"),
+  'app.js: manual option reroute is quiet (no off-route status or speech)');
+assert.ok(app.includes("if (!start || !dest || mode !== 'auto') return; // flags are auto-only"),
+  'app.js: route option recompute skipped outside auto mode');
 console.log('check.mjs route-options OK');

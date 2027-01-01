@@ -12,6 +12,7 @@ let route = null; // {coords,cum,total,maneuvers:[{instruction,along,lengthKm,ti
 let startMarker = null, destMarker = null, gpsMarker = null;
 let searchSeq = 0, reverseSeq = 0, routeSeq = 0, rerouteSeq = 0;
 let searchCtrl = null, reverseCtrl = null, routeCtrl = null, rerouteCtrl = null;
+let routePending = false;
 let searchTimer = null, searchHadResults = false;
 let placeCardPlace = null;
 let placeLookup = null;
@@ -945,7 +946,7 @@ async function startWalking() {
 }
 
 // ---------- routing ----------
-function buildRouteFromTrip(trip, costing) {
+function buildRouteFromTrip(trip, costing, opts = routeOpts) {
   const coords = [], cum = [], maneuvers = [];
   let total = 0, prev = null;
   for (const leg of trip.legs || []) {
@@ -983,14 +984,16 @@ function buildRouteFromTrip(trip, costing) {
   return {
     coords, cum, total, maneuvers,
     summaryKm: trip.summary?.length ?? null, summaryTime: trip.summary?.time ?? null, costing,
+    routeOpts: { avoidHighways: opts.avoidHighways === true, avoidNarrowStreets: opts.avoidNarrowStreets === true },
   };
 }
 function renderRouteSummary() {
   if (!route) return;
   const d = fmtDistKm(route.summaryKm ?? route.total / 1000);
   const t = fmtTime(route.summaryTime);
+  const usedOpts = route.routeOpts || {};
   const optSuffix = route.costing === 'auto'
-    ? [routeOpts.avoidHighways && 'avoid highways', routeOpts.avoidNarrowStreets && 'avoid narrow streets'].filter(Boolean).join(', ')
+    ? [usedOpts.avoidHighways && 'avoid highways', usedOpts.avoidNarrowStreets && 'avoid narrow streets'].filter(Boolean).join(', ')
     : '';
   els.routeSummary.textContent = `${MODE_LABEL[route.costing] || route.costing} · ${d}${t ? ' · ' + t : ''}${optSuffix ? ` · ${optSuffix}` : ''}`;
   const list = els.turnList;
@@ -1080,13 +1083,13 @@ function setRouteOptsFromFlags(flags) {
   return changed;
 }
 function recomputeRouteForOpts() {
-  if (!start || !dest) return;
+  if (!start || !dest || mode !== 'auto') return; // flags are auto-only
   rerouteCtrl?.abort(); rerouteSeq++;
   if (nav.active) {
-    if (nav.lastFix) { rerouteFrom(nav.lastFix, { force: true }); return; }
+    if (nav.lastFix) { rerouteFrom(nav.lastFix, { force: true, quiet: true }); return; }
     requestRoute();
-  } else if (route) {
-    clearRouteDisplay();
+  } else if (route || routePending) {
+    if (route) clearRouteDisplay();
     requestRoute();
   }
 }
@@ -1138,14 +1141,16 @@ async function requestRoute({ autoStartWalking = false } = {}) {
   routeCtrl?.abort();
   const ctrl = new AbortController(); routeCtrl = ctrl;
   const mySeq = ++routeSeq;
+  routePending = true;
   clearError();
   els.routeLoading.textContent = 'Finding route…';
   updateStartNavBtn();
   try {
+    const opts = { ...routeOpts };
     const data = await fetchRoute(start, dest, mode, ctrl.signal);
     if (mySeq !== routeSeq) return; // stale
     const trip = validateTrip(data);
-    route = buildRouteFromTrip(trip, mode);
+    route = buildRouteFromTrip(trip, mode, opts);
     if (!route.coords || route.coords.length < 2) throw new Error('No route found between these points. Try different start or destination.');
     if (nav.active) { nav.currentDist = 0; nav.maneuverIdx = 0; nav.spoken.clear(); nav.prefetched.clear(); nav.offRouteCount = 0; }
     drawRoute(); renderRouteSummary();
@@ -1158,33 +1163,35 @@ async function requestRoute({ autoStartWalking = false } = {}) {
     els.routeLoading.textContent = '';
     showError(e?.name === 'AbortError' || e.timedOut ? 'Route request timed out. Try again.' : (e.message && !e.name?.includes('Type') ? e.message : networkErrorText(e, e.timedOut, 'Routing')));
     clearRouteDisplay();
+  } finally {
+    if (mySeq === routeSeq) routePending = false;
   }
 }
-async function rerouteFrom(fix, { force = false } = {}) {
+async function rerouteFrom(fix, { force = false, quiet = false } = {}) {
   if (!dest || !nav.active) return;
   const now = Date.now();
   if (!force && (nav.rerouting || now - nav.lastRerouteAt < 15000)) return;
   nav.lastRerouteAt = now;
   nav.rerouting = true;
-  els.navStatus.textContent = 'Off route — rerouting…';
+  if (!quiet) els.navStatus.textContent = 'Off route — rerouting…';
   rerouteCtrl?.abort();
   const ctrl = new AbortController(); rerouteCtrl = ctrl;
   const mySeq = ++rerouteSeq;
   try {
+    const opts = { ...routeOpts };
     const data = await fetchRoute({ lat: fix.lat, lon: fix.lon }, dest, mode, ctrl.signal);
     if (mySeq !== rerouteSeq || !nav.active) return;
     const trip = validateTrip(data);
-    route = buildRouteFromTrip(trip, mode);
+    route = buildRouteFromTrip(trip, mode, opts);
     if (!route.coords || route.coords.length < 2) throw new Error('No route found.');
     nav.currentDist = 0; nav.maneuverIdx = 0; nav.spoken.clear(); nav.prefetched.clear(); nav.offRouteCount = 0;
     drawRoute(); renderRouteSummary();
-    els.navStatus.textContent = '';
-    speak('Rerouting.');
+    if (!quiet) { els.navStatus.textContent = ''; speak('Rerouting.'); }
     if (!nav.active) fitRoute();
     updateStartNavBtn();
   } catch (e) {
     if (mySeq !== rerouteSeq) return;
-    els.navStatus.textContent = '';
+    if (!quiet) els.navStatus.textContent = '';
     showError(e?.name === 'AbortError' && !e.timedOut ? null : 'Rerouting failed — keeping the current route.');
   } finally {
     if (mySeq === rerouteSeq) nav.rerouting = false;
