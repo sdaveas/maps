@@ -65,7 +65,7 @@ const call = async (name, args) => {
   assert.equal(init.result.protocolVersion, "2025-06-18");
   assert.equal(await handleRpc({ jsonrpc: "2.0", method: "notifications/initialized" }, cfg), null);
   const list = await handleRpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }, cfg);
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["reverse_geocode", "search_places", "navigate", "set_mode", "route_summary"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["reverse_geocode", "search_places", "navigate", "set_mode", "route_summary", "set_route_options"]);
   const bad = await handleRpc({ jsonrpc: "2.0", id: 3, method: "nope" }, cfg);
   assert.equal(bad.error.code, -32601);
   const unk = await call("nope", {});
@@ -279,6 +279,86 @@ const call = async (name, args) => {
   const err = await call("route_summary", { lat: 37.98, lon: 23.72, from_lat: 37.97, from_lon: 23.71 });
   assert.equal(err.isError, true);
   assert.match(err.payload.error, /no route/);
+}
+
+// --- route options: set_route_options + navigate/route_summary flags ---
+{
+  state.search = [item("Kafe Neon", 37.98, 23.72)];
+  state.route = { trip: { summary: { length: 6.0, time: 900 } } };
+  state.routeStatus = 200;
+  // partial update sends only provided key
+  const one = await call("set_route_options", { avoid_highways: true });
+  assert.equal(one.isError, false);
+  assert.deepEqual(one.payload, {
+    route_options: { avoid_highways: true },
+    ash_action: { app: "maps.br3.space", type: "set_route_options", avoid_highways: true },
+  });
+  // explicit false preserved
+  const off = await call("set_route_options", { avoid_highways: false, avoid_narrow_streets: false });
+  assert.deepEqual(off.payload.route_options, { avoid_highways: false, avoid_narrow_streets: false });
+  assert.deepEqual(off.payload.ash_action, {
+    app: "maps.br3.space", type: "set_route_options", avoid_highways: false, avoid_narrow_streets: false,
+  });
+  // no args and bad type
+  const none = await call("set_route_options", {});
+  assert.equal(none.isError, true);
+  assert.match(none.payload.error, /provide avoid_highways/);
+  const badType = await call("set_route_options", { avoid_narrow_streets: "yes" });
+  assert.equal(badType.isError, true);
+  assert.match(badType.payload.error, /boolean/);
+
+  // navigate sends auto costing_options and carries flags in ash_action
+  const nav = await call("navigate", {
+    place: "Kafe Neon", from_lat: 37.97, from_lon: 23.71, avoid_highways: true, avoid_narrow_streets: true,
+  });
+  assert.equal(nav.isError, false);
+  assert.deepEqual(state.lastRouteBody.costing_options, {
+    auto: { use_highways: 0, use_living_streets: 0, alley_factor: 5 },
+  });
+  assert.equal(nav.payload.ash_action.avoid_highways, true);
+  assert.equal(nav.payload.ash_action.avoid_narrow_streets, true);
+
+  // explicit false carried, only active flags emitted to Valhalla
+  const navFalse = await call("navigate", {
+    place: "Kafe Neon", from_lat: 37.97, from_lon: 23.71, avoid_highways: false, avoid_narrow_streets: true,
+  });
+  assert.equal(navFalse.payload.ash_action.avoid_highways, false);
+  assert.equal(navFalse.payload.ash_action.avoid_narrow_streets, true);
+  assert.deepEqual(state.lastRouteBody.costing_options, {
+    auto: { use_living_streets: 0, alley_factor: 5 },
+  });
+
+  // no flags -> no costing_options key
+  const navPlain = await call("navigate", { place: "Kafe Neon", from_lat: 37.97, from_lon: 23.71 });
+  assert.equal(navPlain.isError, false);
+  assert.equal("costing_options" in state.lastRouteBody, false);
+
+  // bicycle/pedestrian ignore flags
+  const bike = await call("navigate", {
+    place: "Kafe Neon", from_lat: 37.97, from_lon: 23.71, mode: "bicycle",
+    avoid_highways: true, avoid_narrow_streets: true,
+  });
+  assert.equal(bike.isError, false);
+  assert.equal("costing_options" in state.lastRouteBody, false);
+  assert.equal(bike.payload.ash_action.mode, "bicycle");
+
+  // bad flag type rejected
+  const badNav = await call("navigate", { lat: 37.98, lon: 23.72, avoid_highways: "yes" });
+  assert.equal(badNav.isError, true);
+  assert.match(badNav.payload.error, /boolean/);
+
+  // route_summary sends flags, no ash_action
+  const sum = await call("route_summary", {
+    place: "Kafe Neon", from_lat: 37.97, from_lon: 23.71, avoid_highways: true,
+  });
+  assert.equal(sum.isError, false);
+  assert.equal(sum.payload.ash_action, undefined);
+  assert.deepEqual(state.lastRouteBody.costing_options, { auto: { use_highways: 0 } });
+  const sumWalk = await call("route_summary", {
+    place: "Kafe Neon", from_lat: 37.97, from_lon: 23.71, mode: "pedestrian", avoid_highways: true,
+  });
+  assert.equal(sumWalk.isError, false);
+  assert.equal("costing_options" in state.lastRouteBody, false);
 }
 
 // --- streamable-HTTP transport ---

@@ -52,7 +52,7 @@ assert.ok(app.includes('./style-dark.json') && app.includes('./style.json'), 'ap
 assert.ok(app.includes("localStorage") && app.includes('maps-theme'), 'app.js: persists maps-theme');
 assert.ok(app.includes('installRouteLayers') && app.includes('setStyle'), 'app.js: live style switch reinstalls route');
 assert.ok(sw.includes("'./style-dark.json'"), 'sw.js: precaches style-dark.json');
-assert.ok(sw.includes('maps-shell-v52-'), 'sw.js: cache version bumped to v52');
+assert.ok(sw.includes('maps-shell-v53-'), 'sw.js: cache version bumped to v53');
 assert.ok(sw.includes("url.pathname.startsWith('/ash/')"), 'sw.js: never caches /ash/');
 assert.ok(html.includes('id="ash-voice-btn"') && html.includes('aria-pressed="false"') && html.includes('aria-label="Ask Ash"'),
   'index.html: Ask Ash mic button');
@@ -399,3 +399,24 @@ assert.ok(css.includes('.search-results { right: auto; width: calc(100vw - 24px)
 assert.ok(!css.includes('min-height: 44px'), 'style.css: no interactive target below 48px');
 assert.ok(!read('./manifest.webmanifest').includes('"orientation"'), 'manifest: no portrait lock (landscape nav supported)');
 console.log('check.mjs mobile-polish OK');
+
+// ---------- route options (avoid highways / narrow streets) ----------
+assert.ok(html.includes('id="opt-highways"') && html.includes('id="opt-narrow"')
+  && html.includes('aria-pressed="false"') && html.includes('class="route-opt-btn"') && html.includes('Avoid highways') && html.includes('Avoid narrow streets'),
+  'index.html: route option chips in panel');
+assert.ok(html.indexOf('class="mode-row"') < html.indexOf('id="route-opts"')
+  && html.indexOf('id="route-opts"') < html.indexOf('id="error-box"'),
+  'index.html: route options sit right after mode row');
+assert.ok(css.includes('.route-opts') && css.includes('.route-opt-btn') && css.includes('.route-opt-btn[aria-pressed="true"]'),
+  'style.css: route option chip styles');
+for (const field of ['ROUTE_OPTS_KEY', "maps-route-opts", 'costingOptionsFor', 'use_highways', 'use_living_streets',
+  'alley_factor', 'costing_options', 'routeOpts: { ...routeOpts }', 'loadRouteOpts', 'saveRouteOpts',
+  'applyRouteOptButtons', 'toggleRouteOpt', 'function ashSetRouteOptions', "action.type === 'set_route_options'",
+  'function ashNavigate', 'rerouteFrom(nav.lastFix, { force: true })', 'avoidHighways: routeOpts.avoidHighways',
+  'routeOpts: () =>']) {
+  assert.ok(app.includes(field), `app.js: route options ${field}`);
+}
+assert.ok(html.includes('id="route-opts"') && html.includes('aria-label="Route options (car only)"'),
+  'index.html: route options group labelled car only');
+assert.ok(app.includes("if (costing !== 'auto') return undefined;"), 'app.js: costing options auto-only');
+console.log('check.mjs route-options OK');

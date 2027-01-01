@@ -102,6 +102,36 @@ function toolError(message) {
   return { error: String(message) };
 }
 
+// Valhalla costing_options for route preferences. Auto only; narrow-street
+// avoidance is a soft preference (alley_factor), not a guarantee.
+function costingOptionsFor(mode, opts = {}) {
+  if (mode !== "auto") return undefined;
+  const auto = {};
+  if (opts.avoidHighways) auto.use_highways = 0;
+  if (opts.avoidNarrowStreets) { auto.use_living_streets = 0; auto.alley_factor = 5; }
+  return Object.keys(auto).length ? { auto } : undefined;
+}
+
+function routeOptionFlags(args) {
+  const out = {};
+  if (args.avoid_highways !== undefined) {
+    if (typeof args.avoid_highways !== "boolean") throw new Error("avoid_highways must be a boolean");
+    out.avoidHighways = args.avoid_highways;
+  }
+  if (args.avoid_narrow_streets !== undefined) {
+    if (typeof args.avoid_narrow_streets !== "boolean") throw new Error("avoid_narrow_streets must be a boolean");
+    out.avoidNarrowStreets = args.avoid_narrow_streets;
+  }
+  return out;
+}
+
+function routeOptionActionFlags(flags) {
+  const out = {};
+  if (flags.avoidHighways !== undefined) out.avoid_highways = flags.avoidHighways;
+  if (flags.avoidNarrowStreets !== undefined) out.avoid_narrow_streets = flags.avoidNarrowStreets;
+  return out;
+}
+
 function isFiniteNum(v) {
   return typeof v === "number" && Number.isFinite(v);
 }
@@ -329,8 +359,19 @@ async function callTool(name, args, cfg) {
       return { mode, ash_action: { app: APP_ID, type: "set_mode", mode } };
     }
 
+    case "set_route_options": {
+      const flags = routeOptionFlags(args);
+      const provided = routeOptionActionFlags(flags);
+      if (!Object.keys(provided).length) throw new Error("provide avoid_highways and/or avoid_narrow_streets");
+      return {
+        route_options: provided,
+        ash_action: { app: APP_ID, type: "set_route_options", ...provided },
+      };
+    }
+
     case "navigate":
     case "route_summary": {
+      const flags = routeOptionFlags(args);
       const dest = await resolveDestination(args, cfg);
       const mode = args.mode ?? (name === "route_summary" ? "auto" : undefined);
       if (mode !== undefined && !MODES.includes(mode)) throw new Error("mode must be auto, bicycle or pedestrian");
@@ -338,12 +379,12 @@ async function callTool(name, args, cfg) {
         ? { lat: args.from_lat, lon: args.from_lon } : null;
       if (name === "route_summary") {
         if (!from || !inCoverage(from.lat, from.lon)) throw new Error("from_lat and from_lon inside Greece coverage are required");
-        const route = await valhallaSummary(from, dest, mode, cfg);
+        const route = await valhallaSummary(from, dest, mode, cfg, flags);
         return { destination: dest, route };
       }
       let route = null, routeError = null;
       if (from && inCoverage(from.lat, from.lon)) {
-        try { route = await valhallaSummary(from, dest, mode || "auto", cfg); }
+        try { route = await valhallaSummary(from, dest, mode || "auto", cfg, flags); }
         catch (e) { routeError = `routing unavailable: ${e.message}`; }
       }
       const action = {
@@ -351,6 +392,7 @@ async function callTool(name, args, cfg) {
         destination: dest,
         ...(from && inCoverage(from.lat, from.lon) ? { start: { lat: from.lat, lon: from.lon, label: "My location" } } : {}),
         ...(args.mode !== undefined ? { mode: args.mode } : {}),
+        ...routeOptionActionFlags(flags),
         ...(route ? { route } : {}),
       };
       return {
@@ -383,13 +425,15 @@ async function resolveDestination(args, cfg) {
   return { name: dest.name, label: dest.label, lat: dest.lat, lon: dest.lon };
 }
 
-async function valhallaSummary(from, to, mode, cfg) {
+async function valhallaSummary(from, to, mode, cfg, opts = {}) {
+  const costingOptions = costingOptionsFor(mode, opts);
   const data = await fetchJson(cfg.valhalla + "/route", {
     method: "POST", timeoutMs: 10000,
     body: {
       locations: [{ lat: from.lat, lon: from.lon }, { lat: to.lat, lon: to.lon }],
       costing: mode,
       directions_options: { units: "kilometers", language: "en-US" },
+      ...(costingOptions ? { costing_options: costingOptions } : {}),
     },
   });
   const s = data?.trip?.summary;
@@ -432,7 +476,7 @@ export const TOOLS = [
   },
   {
     name: "navigate",
-    description: "Set the maps destination (and optional start/mode) and start navigation in the maps app. Provide place to geocode or lat/lon. If from_lat/from_lon are known, the tool also returns driving/cycling/walking distance and duration.",
+    description: "Set the maps destination (and optional start/mode/route options) and start navigation in the maps app. Provide place to geocode or lat/lon. If from_lat/from_lon are known, the tool also returns driving/cycling/walking distance and duration. Route options apply to car/auto only: avoid_highways ('avoid highways', Greek 'χωρίς εθνική οδό') and avoid_narrow_streets ('avoid narrow streets', Greek 'μη με πας από τα στενά'; soft preference, not a guarantee). Pass false to turn an option off.",
     inputSchema: {
       type: "object",
       properties: {
@@ -441,6 +485,8 @@ export const TOOLS = [
         from_lat: { type: "number", description: "Current position latitude, if known" },
         from_lon: { type: "number", description: "Current position longitude, if known" },
         mode: { type: "string", enum: MODES },
+        avoid_highways: { type: "boolean", description: "Avoid highways (auto only); 'χωρίς εθνική οδό'" },
+        avoid_narrow_streets: { type: "boolean", description: "Avoid narrow streets (auto only, soft preference); 'μη με πας από τα στενά'" },
       },
     },
   },
@@ -455,15 +501,29 @@ export const TOOLS = [
   },
   {
     name: "route_summary",
-    description: "Compute distance and duration to a destination without starting navigation. Needs the current position (from_lat, from_lon).",
+    description: "Compute distance and duration to a destination without starting navigation. Needs the current position (from_lat, from_lon). Optional car-only route options: avoid_highways ('avoid highways', 'χωρίς εθνική οδό') and avoid_narrow_streets ('avoid narrow streets', 'μη με πας από τα στενά'; soft preference).",
     inputSchema: {
       type: "object",
       properties: {
         place: { type: "string" }, lat: { type: "number" }, lon: { type: "number" }, label: { type: "string" },
         from_lat: { type: "number" }, from_lon: { type: "number" },
         mode: { type: "string", enum: MODES, description: "Default auto" },
+        avoid_highways: { type: "boolean", description: "Avoid highways (auto only)" },
+        avoid_narrow_streets: { type: "boolean", description: "Avoid narrow streets (auto only, soft preference)" },
       },
       required: ["from_lat", "from_lon"],
+    },
+  },
+  {
+    name: "set_route_options",
+    description: "Set driving route preferences in the maps app without navigating: avoid_highways for 'avoid highways' / 'χωρίς εθνική οδό', avoid_narrow_streets for 'avoid narrow streets' / 'μη με πας από τα στενά'. Pass false to turn an option off. Auto/car mode only; narrow-street avoidance is a soft preference (strongly prefers non-alley streets), not a guarantee.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        avoid_highways: { type: "boolean", description: "Avoid highways (auto only)" },
+        avoid_narrow_streets: { type: "boolean", description: "Avoid narrow streets (auto only, soft preference)" },
+      },
+      additionalProperties: false,
     },
   },
 ];

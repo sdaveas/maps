@@ -24,6 +24,8 @@ let searchTarget = 'dest'; // 'dest' | 'start'
 let listMode = 'search'; // 'search' | 'suggest' | 'favorites'
 let recentPlaces = [], favouritePlaces = [];
 const AUDIO_PREFS_KEY = 'maps-nav-audio';
+const ROUTE_OPTS_KEY = 'maps-route-opts';
+let routeOpts = { avoidHighways: false, avoidNarrowStreets: false };
 const nav = {
   active: false, watchId: null, wakeLock: null, currentDist: 0, maneuverIdx: 0,
   spoken: new Set(), prefetched: new Set(), offRouteCount: 0, lastRerouteAt: 0, rerouting: false, lastFix: null,
@@ -987,7 +989,10 @@ function renderRouteSummary() {
   if (!route) return;
   const d = fmtDistKm(route.summaryKm ?? route.total / 1000);
   const t = fmtTime(route.summaryTime);
-  els.routeSummary.textContent = `${MODE_LABEL[route.costing] || route.costing} · ${d}${t ? ' · ' + t : ''}`;
+  const optSuffix = route.costing === 'auto'
+    ? [routeOpts.avoidHighways && 'avoid highways', routeOpts.avoidNarrowStreets && 'avoid narrow streets'].filter(Boolean).join(', ')
+    : '';
+  els.routeSummary.textContent = `${MODE_LABEL[route.costing] || route.costing} · ${d}${t ? ' · ' + t : ''}${optSuffix ? ` · ${optSuffix}` : ''}`;
   const list = els.turnList;
   list.replaceChildren();
   for (const m of route.maneuvers) {
@@ -1038,13 +1043,68 @@ function overlayPadding() {
   }
   return pad;
 }
+// Route options map to Valhalla costing_options for car only.
+// avoidNarrowStreets is a soft preference (alley_factor), not a guarantee.
+function costingOptionsFor(costing) {
+  if (costing !== 'auto') return undefined;
+  const auto = {};
+  if (routeOpts.avoidHighways) auto.use_highways = 0;
+  if (routeOpts.avoidNarrowStreets) { auto.use_living_streets = 0; auto.alley_factor = 5; }
+  return Object.keys(auto).length ? { auto } : undefined;
+}
+function loadRouteOpts() {
+  try {
+    const v = JSON.parse(localStorage.getItem(ROUTE_OPTS_KEY) || 'null');
+    if (v && typeof v === 'object') {
+      routeOpts = { avoidHighways: v.avoidHighways === true, avoidNarrowStreets: v.avoidNarrowStreets === true };
+    }
+  } catch { /* storage blocked/corrupt: defaults */ }
+}
+function saveRouteOpts() {
+  try { localStorage.setItem(ROUTE_OPTS_KEY, JSON.stringify(routeOpts)); } catch { /* session-only */ }
+}
+function applyRouteOptButtons() {
+  els.optHighways?.setAttribute('aria-pressed', String(routeOpts.avoidHighways));
+  els.optNarrow?.setAttribute('aria-pressed', String(routeOpts.avoidNarrowStreets));
+}
+function setRouteOptsFromFlags(flags) {
+  let changed = false;
+  if (typeof flags?.avoid_highways === 'boolean' && routeOpts.avoidHighways !== flags.avoid_highways) {
+    routeOpts = { ...routeOpts, avoidHighways: flags.avoid_highways }; changed = true;
+  }
+  if (typeof flags?.avoid_narrow_streets === 'boolean' && routeOpts.avoidNarrowStreets !== flags.avoid_narrow_streets) {
+    routeOpts = { ...routeOpts, avoidNarrowStreets: flags.avoid_narrow_streets }; changed = true;
+  }
+  if (changed) saveRouteOpts();
+  applyRouteOptButtons();
+  return changed;
+}
+function recomputeRouteForOpts() {
+  if (!start || !dest) return;
+  rerouteCtrl?.abort(); rerouteSeq++;
+  if (nav.active) {
+    if (nav.lastFix) { rerouteFrom(nav.lastFix, { force: true }); return; }
+    requestRoute();
+  } else if (route) {
+    clearRouteDisplay();
+    requestRoute();
+  }
+}
+function toggleRouteOpt(key) {
+  routeOpts = { ...routeOpts, [key]: !routeOpts[key] };
+  saveRouteOpts();
+  applyRouteOptButtons();
+  recomputeRouteForOpts();
+}
 async function fetchRoute(from, to, costing, signal, timeoutMs = 25000) {
+  const costingOptions = costingOptionsFor(costing);
   const p = timedFetch('/valhalla/route', {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       locations: [{ lat: from.lat, lon: from.lon }, { lat: to.lat, lon: to.lon }],
       costing, directions_options: { units: 'kilometers', language: 'en-US' },
+      ...(costingOptions ? { costing_options: costingOptions } : {}),
     }),
   }, timeoutMs);
   let res;
@@ -1100,10 +1160,10 @@ async function requestRoute({ autoStartWalking = false } = {}) {
     clearRouteDisplay();
   }
 }
-async function rerouteFrom(fix) {
-  if (nav.rerouting || !dest || !nav.active) return;
+async function rerouteFrom(fix, { force = false } = {}) {
+  if (!dest || !nav.active) return;
   const now = Date.now();
-  if (now - nav.lastRerouteAt < 15000) return;
+  if (!force && (nav.rerouting || now - nav.lastRerouteAt < 15000)) return;
   nav.lastRerouteAt = now;
   nav.rerouting = true;
   els.navStatus.textContent = 'Off route — rerouting…';
@@ -2381,6 +2441,8 @@ function ashContext() {
     dest: dest ? { lat: dest.lat, lon: dest.lon, label: dest.label } : null,
     routeActive: !!route,
     navigating: !!nav.active,
+    avoidHighways: routeOpts.avoidHighways,
+    avoidNarrowStreets: routeOpts.avoidNarrowStreets,
     theme: currentTheme,
   };
 }
@@ -2424,9 +2486,16 @@ function ashShowPlaces(rawPlaces) {
   for (const p of places) els.searchResults.appendChild(makeResultRow(p, { outside: !inCoverage(p.lat, p.lon) }));
   els.searchResults.hidden = false;
 }
+function ashSetRouteOptions(action) {
+  if (!action || typeof action !== 'object') return;
+  if (typeof action.avoid_highways !== 'boolean' && typeof action.avoid_narrow_streets !== 'boolean') return;
+  const changed = setRouteOptsFromFlags(action);
+  if (changed) recomputeRouteForOpts();
+}
 function ashNavigate(action) {
   const d = normalizePlace(action.destination);
   if (!d || !inCoverage(d.lat, d.lon)) return;
+  setRouteOptsFromFlags(action); // apply before pickPlace/requestRoute so the route uses them
   if (['auto', 'bicycle', 'pedestrian'].includes(action.mode) && action.mode !== mode) {
     mode = action.mode;
     applyModeButtons();
@@ -2443,6 +2512,7 @@ function applyAshActions(actions) {
   for (const action of actions) {
     if (!action || typeof action !== 'object') continue;
     if (action.type === 'set_mode') ashSetMode(action.mode);
+    else if (action.type === 'set_route_options') ashSetRouteOptions(action);
     else if (action.type === 'show_places') ashShowPlaces(action.places);
     else if (action.type === 'navigate') ashNavigate(action);
   }
@@ -2512,6 +2582,12 @@ function ashLogAction(action) {
     return `show_places (${(action.places || []).length})${names.length ? ': ' + names.join(', ') : ''}`;
   }
   if (action?.type === 'set_mode') return `set_mode -> ${action.mode || ''}`;
+  if (action?.type === 'set_route_options') {
+    const parts = [];
+    if (typeof action.avoid_highways === 'boolean') parts.push(`highways:${action.avoid_highways ? 'avoid' : 'allow'}`);
+    if (typeof action.avoid_narrow_streets === 'boolean') parts.push(`narrow:${action.avoid_narrow_streets ? 'avoid' : 'allow'}`);
+    return `set_route_options -> ${parts.join(', ')}`;
+  }
   try { return JSON.stringify(action); } catch { return String(action?.type || 'action'); }
 }
 function ashVoiceButtons() {
@@ -2716,6 +2792,7 @@ function saveSession() {
   const data = {
     v: 1,
     start, dest, mode, route,
+    routeOpts: { ...routeOpts },
     searchTarget,
     searchText: els.searchInput.value || '',
     searchOpen: !!(els.searchResults && !els.searchResults.hidden),
@@ -2740,6 +2817,9 @@ function restoreSession() {
   } catch { return null; }
   if (!s || s.v !== 1) return null;
   if (['auto', 'bicycle', 'pedestrian'].includes(s.mode)) mode = s.mode;
+  if (s.routeOpts && typeof s.routeOpts === 'object') {
+    routeOpts = { avoidHighways: s.routeOpts.avoidHighways === true, avoidNarrowStreets: s.routeOpts.avoidNarrowStreets === true };
+  }
   start = validSessionPoint(s.start) ? s.start : null;
   dest = validSessionPoint(s.dest) ? s.dest : null;
   route = validSessionRoute(s.route) ? s.route : null;
@@ -2748,6 +2828,7 @@ function restoreSession() {
   if (typeof s.searchText === 'string') els.searchInput.value = s.searchText;
   updateSearchModeUi();
   applyModeButtons();
+  applyRouteOptButtons();
   refreshEndpointUI();
   if (route) renderRouteSummary();
   updateStartNavBtn();
@@ -2792,6 +2873,7 @@ async function init() {
     'nav-turn-card','nav-turn-icon','nav-turn-dist','nav-eta','nav-speed','nav-speed-val','nav-bottom-row',
     'nav-side','nav-action-row','nav-audio-btn','nav-audio-label','nav-walk-btn','nav-recenter-btn','traffic-toggle','attrib-dialog',
     'attrib-close','tomtom-year','walk-confirm-dialog','walk-confirm-yes','walk-confirm-no',
+    'opt-highways','opt-narrow',
     'ash-log-toggle','ash-log','ash-log-close','ash-log-body','ash-log-empty']) {
     els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = $(id);
   }
@@ -2803,12 +2885,16 @@ async function init() {
   applyAudioButtons();
   loadTrafficPref();
   applyTrafficButton();
+  loadRouteOpts();
+  applyRouteOptButtons();
   applyTrafficAttribution();
   applyTheme(resolvedTheme());
   els.themeToggle.addEventListener('click', () => {
     setTheme(currentTheme === 'dark' ? 'light' : 'dark', { persist: true });
   });
   els.trafficToggle.addEventListener('click', () => setTraffic(!trafficOn, { persist: true }));
+  els.optHighways?.addEventListener('click', () => toggleRouteOpt('avoidHighways'));
+  els.optNarrow?.addEventListener('click', () => toggleRouteOpt('avoidNarrowStreets'));
   els.attribDialog?.addEventListener('click', (e) => {
     if (e.target === els.attribDialog) els.attribDialog.close();
   });
@@ -2960,6 +3046,7 @@ async function init() {
     mapInstance: () => map,
     theme: () => currentTheme, setTheme: (t, persist = false) => setTheme(t, { persist }),
     setTraffic: (on, persist = false) => setTraffic(on, { persist }),
+    routeOpts: () => ({ ...routeOpts }),
     layerIds: () => map?.getStyle()?.layers?.map((l) => l.id) ?? [],
     traffic: () => {
       const src = map?.getSource('tomtom-traffic');

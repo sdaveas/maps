@@ -27,6 +27,7 @@ extract, bbox and services are easy to retarget.
 
 - Search-first mobile planner with favourites and recent searches
 - Driving, bicycle and pedestrian routing via Valhalla
+- Car route options: avoid highways and avoid narrow streets (persisted, exposed to Ash/MCP)
 - Turn-by-turn navigation HUD, natural Kokoro voice cues (browser voice fallback), rerouting and arrival state
 - Start walking navigation from your current location while driving (parks
   the car, replans the rest of the trip on foot)
@@ -100,6 +101,35 @@ network layer. To put it on a Tailscale/VPN or reverse proxy:
   proxy to `127.0.0.1:8080`.
 - Terminate HTTPS at that layer (Tailscale MagicDNS certs, your own DNS/TLS).
 - Keep the URL paths unchanged so the PWA and service worker contract holds.
+
+## Route options
+
+The car route panel has two persisted chips (`localStorage.maps-route-opts`):
+**Avoid highways** and **Avoid narrow streets**. Toggling either while a route is
+shown (or while navigating) recomputes it; during navigation it reroutes from
+the last GPS fix without stopping navigation.
+
+Options apply to the **car (`auto`) mode only** and are sent to Valhalla as
+`costing_options: { auto: { ... } }`:
+
+| Option | Valhalla costing_options |
+| --- | --- |
+| avoid highways | `use_highways: 0` |
+| avoid narrow streets | `use_living_streets: 0`, `alley_factor: 5` |
+
+`avoid narrow streets` is a **soft preference** (strongly discourages alleys and
+living streets), not a guarantee — Valhalla can still use a narrow street when
+no reasonable alternative exists. Bicycle and pedestrian requests never carry
+these flags.
+
+Ash/MCP uses `maps_set_route_options({avoid_highways?, avoid_narrow_streets?})`
+(partial updates; explicit `false` turns an option off), or passes
+`avoid_highways` / `avoid_narrow_streets` directly to
+`maps_navigate` / `maps_route_summary`. Examples: "avoid highways" /
+"χωρίς εθνική οδό" → `avoid_highways: true`; "avoid narrow streets" /
+"μη με πας από τα στενά" → `avoid_narrow_streets: true`. The PWA context
+reports current values as `avoidHighways` / `avoidNarrowStreets`, and the Ash
+action is `{app, type:"set_route_options", avoid_highways?, avoid_narrow_streets?}`.
 
 ## Data
 
