@@ -222,6 +222,8 @@ class NavController(
         if (code == 401) {
             Prefs.setAshToken(carContext, "")
             askAsh = AskAshUi(busy = false, error = ASH_TOKEN_REJECTED)
+            // Main template body clips to two lines; show the full required message on its own screen.
+            onShowMessage?.invoke("Ask Ash", ASH_TOKEN_REJECTED)
             Log.i(TAG, "ash token rejected (401); token cleared")
         } else if (code == 409 || code == 429) {
             askAsh = askAsh.copy(busy = false, status = null, error = ASH_BUSY)
