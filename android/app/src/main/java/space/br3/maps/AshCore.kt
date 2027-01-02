@@ -212,6 +212,12 @@ object AshCore {
     }
 
     const val MAX_RETRY_PRIOR_CHARS = 4000
+    const val ENGLISH_REPLY = "Reply in English."
+    const val BRIEF_REPLY = "Answer in one short sentence."
+
+    /** Prompt wrapper for Android Auto Ask Ash requests (PWA is unchanged). */
+    fun buildAaPrompt(text: String): String =
+        "${text.trim()}\n\n$ENGLISH_REPLY\n$BRIEF_REPLY"
 
     /** Prepend a cancelled in-flight request so a corrected command keeps its context. */
     fun withPriorRequest(prior: String?, next: String): String {

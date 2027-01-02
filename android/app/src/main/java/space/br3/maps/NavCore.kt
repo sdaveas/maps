@@ -181,10 +181,10 @@ object NavCore {
             else -> "Continue to your destination"
         }
         val parts = ArrayList<String>()
+        if (etaMs != null) parts.add("ETA ${Geo.fmtClockTime(etaMs)}")
         if (distToTurn != null) Geo.fmtTurnDist(distToTurn).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         if (remainingS != null) Geo.fmtTime(remainingS).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         parts.add("${Geo.fmtDistKm(remainingM / 1000.0)} left")
-        if (etaMs != null) parts.add("${Geo.fmtClockTime(etaMs)} ETA")
         return HudState(
             maneuver = maneuver,
             distanceToTurnM = distToTurn,
@@ -196,14 +196,23 @@ object NavCore {
         )
     }
 
-    fun notificationText(hud: HudState): String {
+    fun modeEtaText(mode: TravelMode, etaMs: Long?): String =
+        mode.label + if (etaMs != null) " · ETA ${Geo.fmtClockTime(etaMs)}" else ""
+
+    fun notificationText(hud: HudState, modeLabel: String? = null): String {
         val parts = ArrayList<String>()
+        if (!modeLabel.isNullOrBlank()) parts.add(modeLabel)
+        hud.etaMs?.let { parts.add("ETA ${Geo.fmtClockTime(it)}") }
         if (hud.distanceToTurnM != null) {
             Geo.fmtTurnDist(hud.distanceToTurnM).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         }
         hud.remainingSeconds?.let { Geo.fmtTime(it).takeIf { s -> s.isNotEmpty() }?.let { parts.add(it) } }
-        hud.etaMs?.let { parts.add("${Geo.fmtClockTime(it)} ETA") }
         return parts.joinToString(" · ")
+    }
+
+    fun pickRecenterFix(last: Fix?, recent: Fix?): Fix? {
+        val candidates = listOf(last, recent)
+        return candidates.firstOrNull { it != null && Geo.inCoverage(it.lat, it.lon) }
     }
 
     fun arrivalReached(lat: Double, lon: Double, destLat: Double, destLon: Double): Boolean =

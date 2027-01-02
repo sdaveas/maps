@@ -515,10 +515,14 @@ state changes. `CarMapSurface`:
   Apply `setLatLngBoundsForCameraTarget` with `CAMERA_MAX_BOUNDS`. M1 car
   gestures map `onScroll` to `MapLibreMap.scrollBy`, `onScale` to zoom around
   the focus point; `onFling` remains ignored (not needed for MVP). Any manual
-  gesture detaches follow mode; Recenter during guidance resumes follow pose,
-  and outside guidance centres on the last fix if inside `COVERAGE` else
-  Athens zoom 11 (requesting location permission if missing; denial shows a
-  message and still centres Athens). `onVisibleAreaChanged` adjusts camera
+  gesture detaches follow mode; Recenter during guidance resumes follow pose
+  at the latest (or recent) in-coverage fix — never Athens while a fix exists —
+  and idle Recenter centers north-up on that fix (or requests a fresh one)
+  instead of falling back to Athens; follow offsets against the host's
+  `visibleArea` height so the car dot stays inside the padded visible strip.
+  With no cached fix, idle Recenter requests a fresh one instead of jumping to
+  Athens; missing permission shows a message and leaves the camera alone.
+  `onVisibleAreaChanged` adjusts camera
   padding so the vehicle/route is not under template overlays.
 - Action strips, every state <= 4 actions:
   - idle template strip: `[Search, Ask Ash, Info]`; map strip `[PAN, Zoom in, Zoom out, Recenter]`.

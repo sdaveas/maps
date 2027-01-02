@@ -13,6 +13,10 @@
     <string name="setup_send">Send</string>
     <string name="setup_pending_none">Pending destination: none</string>
     <string name="setup_location_diagnostics">Location diagnostics</string>
+    <string name="setup_aa_log_title">AA log</string>
+    <string name="setup_aa_log_refresh">Refresh log</string>
+    <string name="setup_aa_log_clear">Clear log</string>
+    <string name="setup_aa_log_empty">No Android Auto events yet.</string>
     <string name="setup_instructions">Connect this phone to the car with Android Auto, keep Tailscale connected, then open br3 Maps on the car screen. Setup is only needed on the phone.</string>
 
     <string-array name="languages">

@@ -39,10 +39,11 @@ data class Route(
     val summaryTime: Double?,
     val costing: TravelMode,
 ) {
-    fun summaryText(): String {
+    fun summaryText(etaMs: Long? = null): String {
         val d = Geo.fmtDistKm(summaryKm ?: total / 1000.0)
         val t = Geo.fmtTime(summaryTime)
-        return "${costing.label} · $d" + if (t.isNotEmpty()) " · $t" else ""
+        val base = "${costing.label} · $d" + if (t.isNotEmpty()) " · $t" else ""
+        return if (etaMs != null) "$base · ETA ${Geo.fmtClockTime(etaMs)}" else base
     }
 }
 

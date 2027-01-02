@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.time.ZoneId
 import kotlin.math.abs
 
 class CoreTest {
@@ -133,6 +134,8 @@ class CoreTest {
         assertEquals(1.5, route.summaryKm!!, 0.001)
         assertEquals(120.0, route.summaryTime!!, 0.001)
         assertEquals("Car · 1.5 km · 2 min", route.summaryText())
+        val eta = 1_700_000_000_000L
+        assertTrue(route.summaryText(eta).startsWith("Car · 1.5 km · 2 min · ETA "))
 
         // Multi-leg duplicate joint point is skipped and second-leg maneuver distance offsets.
         val second = listOf(LatLon(38.01, 24.01), LatLon(38.02, 24.01))
@@ -419,5 +422,53 @@ class CoreTest {
         assertFalse(Geo.inCoverage(34.49, 23.7))
         assertFalse(Geo.inCoverage(37.9, 30.01))
         assertFalse(Geo.inCoverage(Double.NaN, 23.7))
+    }
+
+    // ---------- AA notes: ETA/mode, recenter fix selection, TTS query, AA log ----------
+    @Test fun hudAndNotificationIncludeModeAndArrivalClock() {
+        val r = lineRoute()
+        val now = 1_700_000_000_000L
+        val hud = NavCore.hudState(r, r.total * 0.5, "Dest", now, r.maneuvers[1])
+        assertNotNull(hud.etaMs)
+        val etaText = "ETA ${Geo.fmtClockTime(hud.etaMs!!)}"
+        assertTrue(hud.subtitle.startsWith(etaText))
+        val notif = NavCore.notificationText(hud, TravelMode.PEDESTRIAN.label)
+        assertTrue(notif.startsWith("Walk · $etaText"))
+        assertEquals("Walk · $etaText", NavCore.modeEtaText(TravelMode.PEDESTRIAN, hud.etaMs))
+        assertEquals("Walk", NavCore.modeEtaText(TravelMode.PEDESTRIAN, null))
+    }
+
+    @Test fun recenterPrefersLastThenRecentCoverageFix() {
+        val last = Fix(37.98, 23.72, 5.0)
+        val recent = Fix(38.0, 24.0, 10.0)
+        val outside = Fix(0.0, 0.0, 5.0)
+        assertEquals(last, NavCore.pickRecenterFix(last, recent))
+        assertEquals(recent, NavCore.pickRecenterFix(outside, recent))
+        assertNull(NavCore.pickRecenterFix(outside, null))
+        assertNull(NavCore.pickRecenterFix(null, null))
+    }
+
+    @Test fun ttsUrlAddsWarmAndEnglishLanguageModes() {
+        assertEquals("https://x/tts/speak", Net.ttsUrl("https://x/", warm = false))
+        assertEquals("https://x/tts/speak?warm=1", Net.ttsUrl("https://x", warm = true))
+        assertEquals("https://x/tts/speak?lang=en", Net.ttsUrl("https://x", warm = false, lang = "en"))
+        assertEquals("https://x/tts/speak?warm=1&lang=en", Net.ttsUrl("https://x", warm = true, lang = "en"))
+    }
+
+    @Test fun aaLogRingBufferRedactsSecretAndFormatsTimestamps() {
+        val zone = ZoneId.of("UTC")
+        assertEquals("00:00:00  hello world", AaLogCore.format(0L, "  hello\nworld  ", zone))
+        assertEquals("token <redacted> ok", AaLogCore.redact("token secret-123 ok", "secret-123"))
+        assertEquals("no token here", AaLogCore.redact("no token here", "secret-123"))
+        var lines = emptyList<String>()
+        for (i in 0 until 205) lines = AaLogCore.append(lines, "e$i")
+        assertEquals(200, lines.size)
+        assertEquals("e5", lines.first())
+        assertEquals("e204", lines.last())
+        val text = AaLogCore.encode(lines)
+        assertEquals(200, AaLogCore.parse(text).size)
+        val tail = AaLogCore.tail(text, 3)
+        assertEquals("e202\ne203\ne204", tail)
+        assertTrue(AaLogCore.tail("", 3).isEmpty())
     }
 }

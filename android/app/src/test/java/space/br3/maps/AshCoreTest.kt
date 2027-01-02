@@ -325,6 +325,13 @@ class AshCoreTest {
         assertEquals("blank", decoded[1].label)
     }
 
+    @Test fun aaPromptAddsEnglishAndBriefInstructions() {
+        assertEquals(
+            "What is the temperature?\n\nReply in English.\nAnswer in one short sentence.",
+            AshCore.buildAaPrompt("  What is the temperature?  ")
+        )
+    }
+
     @Test fun errorTextExtractionAndAudioAssistantRule() {
         assertEquals("unauthorized", Net.errorText("{\"error\":\"unauthorized\"}", "HTTP 401"))
         assertEquals("HTTP 500", Net.errorText("not json", "HTTP 500"))

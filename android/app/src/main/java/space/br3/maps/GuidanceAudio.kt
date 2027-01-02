@@ -116,9 +116,11 @@ class GuidanceAudio(private val context: Context) {
         netExecutor.execute {
             val wavs = ArrayList<TtsWav.Wav>(chunks.size)
             try {
+                val ttsLang = if (assistant) ASSISTANT_TTS_LANG else null
                 for (chunk in chunks) {
                     if (closed || seq.get() != mySeq) return@execute
-                    val bytes = Net.tts(base, chunk, warm = false) ?: throw IllegalStateException("empty tts")
+                    val bytes = Net.tts(base, chunk, warm = false, lang = ttsLang)
+                        ?: throw IllegalStateException("empty tts")
                     val wav = TtsWav.parse(bytes) ?: throw IllegalStateException("bad wav")
                     wavs.add(wav)
                 }
@@ -247,5 +249,7 @@ class GuidanceAudio(private val context: Context) {
 
     companion object {
         private const val TAG = "MapsNav"
+        // Ash replies are English; keep English phonetics even for Greek words in the reply.
+        const val ASSISTANT_TTS_LANG = "en"
     }
 }

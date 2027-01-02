@@ -21,6 +21,7 @@ object Prefs {
     private const val KEY_RECENTS = "recent_places"
     private const val KEY_ALIASES = "aliases_json"
     private const val KEY_AUDIO_STATE = "nav_audio_state"
+    private const val KEY_AA_LOG = "aa_log"
     private const val PENDING_TTL_MS = PendingCore.TTL_MS
 
     private fun sp(context: Context) =
@@ -177,5 +178,12 @@ object Prefs {
 
     fun setAudioState(context: Context, state: AudioState) {
         sp(context).edit().putString(KEY_AUDIO_STATE, state.name).apply()
+    }
+
+    fun aaLog(context: Context): String =
+        sp(context).getString(KEY_AA_LOG, "").orEmpty()
+
+    fun setAaLog(context: Context, text: String) {
+        sp(context).edit().putString(KEY_AA_LOG, text).apply()
     }
 }

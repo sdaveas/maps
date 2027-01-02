@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Shared Kokoro TTS sidecar (loopback behind Caddy).
 
-POST /speak  (text/plain, <= 600 chars) -> audio/wav (24 kHz mono 16-bit PCM)
+POST /speak[?lang=en]  (text/plain, <= 600 chars) -> audio/wav (24 kHz mono 16-bit PCM)
 GET  /health -> {"ok": true, "voice": "...", "greek_voice": "..."}
 
-All speech uses the same Kokoro-82M voice. Greek-script passages (Athens street
-names, or full Greek directions) are converted to Greek IPA with espeak-ng and
-injected as Kokoro phoneme overrides, so the English and Greek parts flow in
-one voice and one clip. Rendered phrases are cached in memory. Any tailnet
-service (maps PWA, Ash chat UI, ...) can POST text to /speak.
+Default mode: Greek-script passages (Athens street names, or full Greek
+directions) are converted to Greek IPA with espeak-ng and injected as Kokoro
+phoneme overrides, so the English and Greek parts flow in one voice and one
+clip. With `?lang=en`, Greek runs are transliterated to Latin letters instead
+and read with English phonetics (used for English-only Ash replies). Rendered
+phrases are cached in memory per mode. Any tailnet service (maps PWA, Ash chat
+UI, ...) can POST text to /speak.
 """
 import io
 import json
@@ -18,9 +20,11 @@ import shutil
 import subprocess
 import sys
 import threading
+import unicodedata
 import wave
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 import numpy as np
 from kokoro import KPipeline
@@ -80,9 +84,45 @@ def mark_greek(text):
     return GREEK_RUN_RE.sub(repl, text)
 
 
-def render(text):
+# Modern Greek -> Latin letters for English-phonetics mode (?lang=en).
+GREEK_DIGRAPHS = (
+    ("ου", "ou"), ("μπ", "b"), ("ντ", "d"), ("γκ", "g"), ("γγ", "ng"),
+    ("τσ", "ts"), ("τζ", "tz"), ("αι", "ai"), ("ει", "ei"), ("οι", "oi"),
+    ("υι", "yi"), ("αυ", "av"), ("ευ", "ev"), ("ηυ", "iv"),
+)
+GREEK_LETTERS = {
+    "α": "a", "β": "v", "γ": "g", "δ": "d", "ε": "e", "ζ": "z", "η": "i",
+    "θ": "th", "ι": "i", "κ": "k", "λ": "l", "μ": "m", "ν": "n", "ξ": "x",
+    "ο": "o", "π": "p", "ρ": "r", "σ": "s", "ς": "s", "τ": "t", "υ": "i",
+    "φ": "f", "χ": "ch", "ψ": "ps", "ω": "o",
+}
+
+
+def transliterate_greek(text):
+    decomposed = unicodedata.normalize("NFD", text)
+    clean = "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
+    out = []
+    i = 0
+    while i < len(clean):
+        replaced = False
+        pair = clean[i:i + 2]
+        for greek, latin in GREEK_DIGRAPHS:
+            if pair == greek:
+                out.append(latin)
+                i += 2
+                replaced = True
+                break
+        if replaced:
+            continue
+        out.append(GREEK_LETTERS.get(clean[i], clean[i]))
+        i += 1
+    return "".join(out)
+
+
+def render(text, mode="default"):
+    marked = transliterate_greek(text) if mode == "en" else mark_greek(text)
     chunks = []
-    for result in PIPELINE(mark_greek(text), voice=VOICE, speed=SPEED):
+    for result in PIPELINE(marked, voice=VOICE, speed=SPEED):
         chunks.append(result.audio.detach().cpu().numpy())
     if not chunks:
         raise RuntimeError("empty synthesis result")
@@ -97,21 +137,22 @@ def render(text):
     return out.getvalue()
 
 
-def synth(text):
+def synth(text, mode="default"):
+    key = (mode, text)
     with CACHE_LOCK:
-        hit = CACHE.get(text)
+        hit = CACHE.get(key)
         if hit is not None:
-            CACHE.move_to_end(text)
+            CACHE.move_to_end(key)
             return hit
     with GEN_LOCK:
         with CACHE_LOCK:
-            hit = CACHE.get(text)
+            hit = CACHE.get(key)
             if hit is not None:
-                CACHE.move_to_end(text)
+                CACHE.move_to_end(key)
                 return hit
-        wav = render(text)
+        wav = render(text, mode)
         with CACHE_LOCK:
-            CACHE[text] = wav
+            CACHE[key] = wav
             if len(CACHE) > CACHE_MAX:
                 CACHE.popitem(last=False)
         return wav
@@ -180,13 +221,17 @@ class Handler(BaseHTTPRequestHandler):
         if not text:
             self.send_json(400, {"error": "empty text"})
             return
+        params = parse_qs(query, keep_blank_values=True)
+        lang = (params.get("lang") or [""])[0].strip().lower()
+        mode = "en" if lang == "en" else "default"
+        warm = (params.get("warm") or [""])[0] == "1"
         try:
-            wav = synth(text)
+            wav = synth(text, mode)
         except Exception as exc:  # noqa: BLE001 - report failure, browser falls back
             sys.stderr.write(f"tts: synthesis failed: {exc}\n")
             self.send_json(500, {"error": "synthesis failed"})
             return
-        if "warm=1" in query.split("&"):
+        if warm:
             # Prefetch request: render into cache but skip sending audio bytes.
             self.send_response(204)
             self.send_header("Content-Length", "0")

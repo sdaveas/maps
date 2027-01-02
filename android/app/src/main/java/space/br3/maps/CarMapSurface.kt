@@ -227,7 +227,12 @@ class CarMapSurface(private val session: Session) : SurfaceCallback, DefaultLife
     fun follow(lat: Double, lon: Double, heading: Double, mode: TravelMode, applyZoom: Boolean) {
         followPose = FollowPose(lat, lon, heading, mode)
         val currentMap = map ?: return
-        val height = mapView?.height?.takeIf { it > 0 } ?: surfaceContainer?.height ?: 0
+        // Offset against the visible map area (after host padding), not the full container,
+        // so the car dot stays inside the area visible to the driver.
+        val height = visibleArea.height().takeIf { it > 0 }
+            ?: mapView?.height?.takeIf { it > 0 }
+            ?: surfaceContainer?.height
+            ?: 0
         val current = currentMap.cameraPosition
         val zoom = if (applyZoom) mode.zoom else current.zoom
         val target = NavCore.followTarget(lat, lon, heading, zoom, height)

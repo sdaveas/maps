@@ -109,6 +109,7 @@ class NavController(
         audio.onFailure = { text ->
             if (!destroyed) {
                 cueFallback = text
+                AaLog.append(carContext, "TTS failed; showing text: ${text.take(80)}")
                 onChange?.invoke()
             }
         }
@@ -119,6 +120,11 @@ class NavController(
         refreshAliases()
         val pendingSearch = Prefs.takePendingSearch(carContext)
         val pendingAsh = Prefs.takePendingAsh(carContext)
+        AaLog.append(
+            carContext,
+            "Session started" + (if (pendingSearch != null) " · pending search" else "") +
+                (if (pendingAsh != null) " · pending Ash" else "")
+        )
         if (!handleCarIntent(intent)) {
             val pending = Prefs.pendingNav(carContext)
             if (pending != null) planWithDest(pending, fromPrefs = true)
@@ -149,6 +155,7 @@ class NavController(
             mainHandler.post {
                 if (destroyed) return@post
                 Prefs.setAliases(carContext, fetched)
+                AaLog.append(carContext, "Aliases updated: ${fetched.size}")
                 onChange?.invoke()
             }
         }
@@ -158,6 +165,7 @@ class NavController(
         if (voiceActive) {
             cancelVoice()
             askAsh = AskAshUi()
+            AaLog.append(carContext, "Voice cancelled by user")
             Log.i(TAG, "voice cancelled by user")
             onChange?.invoke()
             return
@@ -185,6 +193,7 @@ class NavController(
         ashSeq++
         ashClient.cancel()
         askAsh = AskAshUi()
+        AaLog.append(carContext, "Ash cancelled; listening for correction")
         Log.i(TAG, "ash cancelled by user; listening for correction")
     }
 
@@ -198,6 +207,7 @@ class NavController(
         micPermissionMessage = null
         errorText = null
         askAsh = AskAshUi(busy = true, status = "Listening…")
+        AaLog.append(carContext, "Listening (car microphone)")
         audio.beginVoiceCapture()
         onChange?.invoke()
         voiceExecutor.execute {
@@ -217,9 +227,11 @@ class NavController(
                     if (gate.feed(buf, n) || pcm.size() >= VoiceCore.MAX_PCM_BYTES) break
                 }
                 Log.i(TAG, "voice capture stopped bytes=${pcm.size()} ms=${gate.recordedMs}")
+                AaLog.append(carContext, "Captured ${gate.recordedMs} ms audio")
             } catch (e: Exception) {
                 failure = "Microphone unavailable"
                 Log.w(TAG, "voice capture failed: ${e.message}")
+                AaLog.append(carContext, "Microphone capture failed")
             } finally {
                 val record = activeRecord
                 activeRecord = null
@@ -257,6 +269,7 @@ class NavController(
                             finishVoiceError("No speech recognized. Try again.")
                         } else {
                             Log.i(TAG, "voice transcribed chars=${text.length} lang=${outcome.result.language}")
+                            AaLog.append(carContext, "STT [${Prefs.lang(carContext)}]: $text")
                             sendAsh(text)
                         }
                     }
@@ -282,6 +295,7 @@ class NavController(
 
     private fun finishVoiceError(message: String) {
         voiceActive = false
+        AaLog.append(carContext, "Voice error: $message")
         askAsh = AskAshUi(busy = false, error = message)
         onChange?.invoke()
     }
@@ -334,12 +348,14 @@ class NavController(
         val token = Prefs.ashToken(carContext)
         if (voiceActive) cancelVoice()
         inFlightAshText?.let { pendingAshContext = it }
+        val hadPrior = !pendingAshContext.isNullOrBlank()
         val text = AshCore.withPriorRequest(pendingAshContext, newText)
         pendingAshContext = null
         val seq = ++ashSeq
         ashClient.cancel()
         inFlightAshText = text
         askAsh = AskAshUi(busy = true, status = "Asking Ash…")
+        AaLog.append(carContext, "Ash request: $newText" + (if (hadPrior) " (with previous request context)" else ""))
         onChange?.invoke()
         if (token.isBlank()) {
             handleAshHttpError(seq, 401, "")
@@ -359,7 +375,7 @@ class NavController(
         )
         val body = AshCore.buildCommandBody(
             Prefs.ashSessionId(carContext),
-            "$text\n\n$ASH_ENGLISH_REPLY",
+            AshCore.buildAaPrompt(text),
             contextJson,
         )
         ashClient.start(Prefs.serverUrl(carContext), token, body, AshCall(seq))
@@ -377,13 +393,16 @@ class NavController(
         if (code == 401) {
             Prefs.setAshToken(carContext, "")
             askAsh = AskAshUi(busy = false, error = ASH_TOKEN_REJECTED)
+            AaLog.append(carContext, "Ash error: HTTP 401; token cleared")
             // Main template body clips to two lines; show the full required message on its own screen.
             onShowMessage?.invoke("Ask Ash", ASH_TOKEN_REJECTED)
             Log.i(TAG, "ash token rejected (401); token cleared")
         } else if (code == 409 || code == 429) {
             askAsh = askAsh.copy(busy = false, status = null, error = ASH_BUSY)
+            AaLog.append(carContext, "Ash busy: HTTP $code")
         } else {
             askAsh = askAsh.copy(busy = false, status = null, error = message)
+            AaLog.append(carContext, "Ash error: HTTP $code ${message.take(120)}")
         }
         onChange?.invoke()
     }
@@ -420,6 +439,7 @@ class NavController(
                     error = null,
                     finalText = finalText.takeIf { it.isNotEmpty() },
                 )
+                AaLog.append(carContext, "Ash reply: " + finalText.ifEmpty { "(empty)" })
                 // Apply actions before speaking so a replan/stop's cancelSpeech does not drop the reply.
                 applyAshActions(event.actions)
                 if (finalText.isNotEmpty()) audio.speakAssistant(event.text)
@@ -432,7 +452,9 @@ class NavController(
                 if (settled) return@ashOnMain
                 settled = true
                 inFlightAshText = null
-                askAsh = askAsh.copy(busy = false, status = null, error = message.ifBlank { "Ash failed." })
+                val err = message.ifBlank { "Ash failed." }
+                askAsh = askAsh.copy(busy = false, status = null, error = err)
+                AaLog.append(carContext, "Ash error: $err")
                 onChange?.invoke()
             }
         }
@@ -451,6 +473,7 @@ class NavController(
                 settled = true
                 inFlightAshText = null
                 askAsh = askAsh.copy(busy = false, status = null, error = message)
+                AaLog.append(carContext, "Ash network error: $message")
                 onChange?.invoke()
             }
         }
@@ -462,6 +485,7 @@ class NavController(
                 inFlightAshText = null
                 if (askAsh.busy) {
                     askAsh = askAsh.copy(busy = false, status = null, error = "Ash returned no reply.")
+                    AaLog.append(carContext, "Ash returned no reply")
                     onChange?.invoke()
                 }
             }
@@ -471,9 +495,18 @@ class NavController(
     private fun applyAshActions(actions: List<AshAction>) {
         for (action in actions) {
             when (action) {
-                is AshAction.SetMode -> applySetMode(action.mode)
-                is AshAction.ShowPlaces -> onOpenPlaces?.invoke("Places", action.places)
-                is AshAction.Navigate -> applyNavigate(action)
+                is AshAction.SetMode -> {
+                    AaLog.append(carContext, "Action set_mode: ${action.mode.label}")
+                    applySetMode(action.mode)
+                }
+                is AshAction.ShowPlaces -> {
+                    AaLog.append(carContext, "Action show_places: ${action.places.size} result(s)")
+                    onOpenPlaces?.invoke("Places", action.places)
+                }
+                is AshAction.Navigate -> {
+                    AaLog.append(carContext, "Action navigate: ${action.destination.label} (${(action.mode ?: mode).label})")
+                    applyNavigate(action)
+                }
             }
         }
     }
@@ -569,6 +602,7 @@ class NavController(
     ) {
         dest = d
         mode = d.mode
+        AaLog.append(carContext, "Destination: ${d.label} (${d.mode.label}, ${if (d.autoStart) "start" else "preview"})")
         errorText = null
         arrived = false
         audioNotice = null
@@ -632,6 +666,7 @@ class NavController(
         if (!Geo.inCoverage(fromFix.lat, fromFix.lon) || !Geo.inCoverage(d.lat, d.lon)) {
             errorText = COVERAGE_ERROR
             statusLine = null
+            AaLog.append(carContext, "Route error: $COVERAGE_ERROR")
             if (!isReroute) {
                 endGuidanceIfNeeded()
                 route = null
@@ -687,6 +722,7 @@ class NavController(
                     if (isReroute) {
                         rerouting = false
                         errorText = "Rerouting failed — keeping the current route."
+                        AaLog.append(carContext, "Reroute failed: ${failure ?: "unknown"}")
                         if (resumeAutoDriveAfterReroute) {
                             resumeAutoDriveAfterReroute = false
                             if (active && route != null) startAutoDrive(reset = false)
@@ -699,6 +735,7 @@ class NavController(
                         active = false
                         arrived = false
                         errorText = failure ?: "Routing failed. Try again."
+                        AaLog.append(carContext, "Routing failed: ${errorText}")
                         surface.setRoute(null, m, false)
                         surface.setDestination(d.lat, d.lon)
                         onChange?.invoke()
@@ -718,6 +755,7 @@ class NavController(
                 errorText = null
                 if (!isReroute) Prefs.addRecent(carContext, Place(d.lat, d.lon, d.label))
                 if (isReroute) {
+                    AaLog.append(carContext, "Rerouted")
                     audio.cancelSpeech()
                     refreshHud()
                     surface.setRoute(r, m, false)
@@ -756,6 +794,10 @@ class NavController(
                     arrived = false
                     preview = true
                     refreshHud()
+                    AaLog.append(
+                        carContext,
+                        "Route preview: ${d.label} · ${r.summaryText(hud?.etaMs)}"
+                    )
                     surface.setRoute(r, m, true)
                     onChange?.invoke()
                 }
@@ -841,6 +883,7 @@ class NavController(
             try { navManager.navigationStarted() } catch (e: Exception) { Log.w(TAG, "navigationStarted failed: ${e.message}") }
         }
         NavigationForegroundService.start(carContext, hud?.nextText ?: "Navigating", notifText())
+        AaLog.append(carContext, "Guidance started: ${d.label} (${mode.label})")
         Log.i(TAG, "guidance started mode=${mode.costing} dest=${d.label} demo=${d.autoStart}")
         audio.speakCue("Navigation started")
         if (Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission()) {
@@ -923,6 +966,7 @@ class NavController(
         if (!active) return
         rerouting = true
         statusLine = "Off route — rerouting…"
+        AaLog.append(carContext, "Off route — rerouting")
         if (autoDrive) {
             autoDrive = false
             autoDriveRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -948,6 +992,7 @@ class NavController(
     private fun arrive(lat: Double, lon: Double) {
         val d = dest
         Log.i(TAG, "arrived at ${d?.label}")
+        AaLog.append(carContext, "Arrived: ${d?.label ?: "destination"}")
         active = false
         arrived = true
         preview = false
@@ -984,6 +1029,7 @@ class NavController(
         if (destroyed) return
         val wasActive = active || managerStarted
         Log.i(TAG, "stop navigation")
+        AaLog.append(carContext, "Navigation stopped")
         if (voiceActive) cancelVoice()
         active = false
         arrived = false
@@ -1053,22 +1099,28 @@ class NavController(
     }
 
     fun recenter() {
+        val fix = NavCore.pickRecenterFix(lastFix, LocationHub.recentFix(carContext))
         if (active && route != null && !arrived) {
             detached = false
             val r = route!!
-            val fix = lastFix?.takeIf { Geo.inCoverage(it.lat, it.lon) }
             val lat: Double
             val lon: Double
+            val source: String
             if (fix != null) {
                 lat = fix.lat
                 lon = fix.lon
+                lastFix = fix
+                surface.setCarPosition(lat, lon)
+                source = "fix"
             } else {
                 lat = r.coords.first().lat
                 lon = r.coords.first().lon
+                source = "route start"
             }
             val h = heading ?: NavCore.smoothHeading(routeBearing(0), null) ?: routeBearing(0)
             followPose(lat, lon, h, applyZoom = true)
-            Log.i(TAG, "recenter resumed follow")
+            AaLog.append(carContext, "Recenter: resumed follow ($source)")
+            Log.i(TAG, "recenter resumed follow ($source)")
             onChange?.invoke()
             return
         }
@@ -1076,12 +1128,33 @@ class NavController(
             permissionNeeded = true
             permissionMessage = "Location permission is required to recenter. Tap Grant while parked."
             recenterRequested = true
-            surface.recenter()
+            AaLog.append(carContext, "Recenter: location permission needed")
             onChange?.invoke()
             return
         }
-        val fix = lastFix?.takeIf { Geo.inCoverage(it.lat, it.lon) } ?: LocationHub.recentFix(carContext)
-        if (fix != null) surface.centerNorthUp(fix.lat, fix.lon, 15.0) else surface.recenter()
+        if (fix != null) {
+            surface.centerNorthUp(fix.lat, fix.lon, 15.0)
+            AaLog.append(carContext, "Recenter: centered on current location")
+            return
+        }
+        // No cached fix: request one instead of jumping to the Athens fallback.
+        statusLine = "Waiting for location…"
+        onChange?.invoke()
+        LocationHub.requestSingle(carContext) { fresh ->
+            mainHandler.post {
+                if (destroyed) return@post
+                statusLine = null
+                if (fresh != null && Geo.inCoverage(fresh.lat, fresh.lon)) {
+                    lastFix = fresh
+                    surface.setCarPosition(fresh.lat, fresh.lon)
+                    surface.centerNorthUp(fresh.lat, fresh.lon, 15.0)
+                    AaLog.append(carContext, "Recenter: centered on fresh location fix")
+                } else {
+                    AaLog.append(carContext, "Recenter: no location fix available")
+                }
+                onChange?.invoke()
+            }
+        }
     }
 
     fun requestPermissions() {
@@ -1260,7 +1333,7 @@ class NavController(
 
     private fun notifText(): String {
         val h = hud ?: return ""
-        return NavCore.notificationText(h)
+        return NavCore.notificationText(h, mode.label)
     }
 
     private fun updateTripAndNotification() {
@@ -1360,7 +1433,10 @@ class NavController(
 
     fun activeText(): String {
         val parts = ArrayList<String>()
-        hud?.let { if (it.subtitle.isNotBlank()) parts.add(it.subtitle) }
+        if (active) {
+            val sub = hud?.subtitle.orEmpty()
+            parts.add(if (sub.isBlank()) mode.label else "${mode.label} · $sub")
+        }
         if (rerouting) parts.add("Off route — rerouting…")
         errorText?.let { parts.add(it) }
         micPermissionMessage?.let { parts.add(it) }
@@ -1371,11 +1447,18 @@ class NavController(
         return parts.joinToString(" · ")
     }
 
-    fun previewTitle(): String = "Route preview"
+    private fun routeEtaMs(): Long? {
+        val r = route ?: return null
+        val seconds = r.summaryTime ?: return null
+        return System.currentTimeMillis() + Math.round(seconds * 1000)
+    }
+
+    fun previewTitle(): String =
+        "Route preview · ${NavCore.modeEtaText(route?.costing ?: mode, hud?.etaMs ?: routeEtaMs())}"
 
     fun previewText(): String {
         val parts = ArrayList<String>()
-        route?.let { parts.add(it.summaryText()) }
+        route?.let { parts.add(it.summaryText(hud?.etaMs ?: routeEtaMs())) }
         dest?.let { parts.add(it.label) }
         errorText?.let { parts.add(it) }
         permissionMessage?.let { parts.add(it) }

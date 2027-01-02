@@ -162,8 +162,10 @@ only when the user taps **Look up details**.
 Kokoro-82M. Any Greek-script passage (e.g. an Athens street name inside an
 English instruction) is converted to Greek IPA with `espeak-ng` and passed to
 Kokoro as a phoneme override, so the same voice says the Greek street name in
-the same clip. The PWA falls back to browser SpeechSynthesis when the service
-is unreachable, including offline.
+the same clip. `POST /tts/speak?lang=en` (used by the Android app for English
+Ash replies) instead transliterates Greek runs to Latin letters for English
+phonetics; default requests are unchanged for the PWA. The PWA falls back to
+browser SpeechSynthesis when the service is unreachable, including offline.
 
 `stt/stt.py` is a stdlib HTTP service wrapping `whisper-cli` with the
 multilingual `ggml-small.bin` model. It serves `POST /stt/transcribe`

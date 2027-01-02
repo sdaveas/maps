@@ -80,11 +80,18 @@ object Net {
         }
     }
 
+    fun ttsUrl(baseUrl: String, warm: Boolean, lang: String? = null): String {
+        val params = ArrayList<String>()
+        if (warm) params.add("warm=1")
+        if (!lang.isNullOrBlank()) params.add("lang=${IntentCore.urlEncode(lang)}")
+        val suffix = if (params.isEmpty()) "" else "?" + params.joinToString("&")
+        return "${baseUrl.trimEnd('/')}/tts/speak$suffix"
+    }
+
     /** POST raw UTF-8 text to /tts/speak. Returns WAV bytes, or null for a 204 warm response. */
     @Throws(IOException::class)
-    fun tts(baseUrl: String, text: String, warm: Boolean): ByteArray? {
-        val suffix = if (warm) "?warm=1" else ""
-        val conn = open("${baseUrl.trimEnd('/')}/tts/speak$suffix", "POST")
+    fun tts(baseUrl: String, text: String, warm: Boolean, lang: String? = null): ByteArray? {
+        val conn = open(ttsUrl(baseUrl, warm, lang), "POST")
         try {
             conn.connectTimeout = 10_000
             conn.readTimeout = TTS_TIMEOUT_MS

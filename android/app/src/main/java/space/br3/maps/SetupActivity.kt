@@ -24,6 +24,7 @@ class SetupActivity : Activity() {
     private lateinit var testButton: Button
     private lateinit var diagnosticsButton: Button
     private lateinit var pendingView: TextView
+    private lateinit var aaLogView: TextView
     private lateinit var statusView: TextView
     private lateinit var ashMessageInput: EditText
     private lateinit var ashSendButton: Button
@@ -43,6 +44,7 @@ class SetupActivity : Activity() {
         testButton = findViewById(R.id.test_button)
         diagnosticsButton = findViewById(R.id.location_diagnostics)
         pendingView = findViewById(R.id.pending_destination)
+        aaLogView = findViewById(R.id.aa_log_view)
         statusView = findViewById(R.id.status)
         ashMessageInput = findViewById(R.id.ash_message)
         ashSendButton = findViewById(R.id.ash_send)
@@ -68,15 +70,22 @@ class SetupActivity : Activity() {
         diagnosticsButton.setOnClickListener {
             statusView.text = LocationHub.lastKnownSummary(this)
         }
+        findViewById<Button>(R.id.aa_log_refresh).setOnClickListener { refreshAaLog() }
+        findViewById<Button>(R.id.aa_log_clear).setOnClickListener {
+            AaLog.clear(this)
+            refreshAaLog()
+        }
 
         statusView.text = "Configure the server and Ash token, then connect the phone to the car."
         refreshPending()
+        refreshAaLog()
         handleIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
         refreshPending()
+        refreshAaLog()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -118,6 +127,11 @@ class SetupActivity : Activity() {
             else "Mic permission: not granted (requested in the car when Ask Ash starts)"
         )
         pendingView.text = lines.joinToString("\n")
+    }
+
+    private fun refreshAaLog() {
+        val text = AaLog.display(this)
+        aaLogView.text = text.ifBlank { getString(R.string.setup_aa_log_empty) }
     }
 
     private fun sendAshMessage() {
